@@ -12,6 +12,7 @@ import { createClient } from "@supabase/supabase-js";
 import nextEnv from "@next/env";
 import { checkHashes } from "../src/lib/check-service.mjs";
 import { buildAnalysisDocument } from "../src/lib/reports/analysis-draft.mjs";
+import { normalizeWebResults } from "../src/lib/evidence/tavily-search.mjs";
 
 nextEnv.loadEnvConfig(process.cwd());
 const status = JSON.parse(execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "status", "-o", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
@@ -28,6 +29,7 @@ const operator = createClient(status.API_URL, status.SERVICE_ROLE_KEY, { auth: {
 const records = [];
 const fixtureMarker = `FIXTURE QA FIKTIF ${randomUUID()}`;
 const ownedReports = new Set();
+const assessmentReports = [];
 const errors = [];
 let browser; let user; let stage = "startup";
 function sql(statement) {
@@ -107,7 +109,7 @@ try {
   });
   await check("hasil cache DB nyata tetap unverified/draft + sumber kosong jujur", async () => {
     const input = { inputType: "text", input: `Fixture browser ${randomUUID()}: klaim fiktif untuk pengujian, bukan berita nyata.`, category: "education" };
-    const hashes = checkHashes(input, "fixture", process.env.CHECK_HASH_SECRET, process.env.GEMINI_MODEL);
+    const hashes = checkHashes(input, "fixture", process.env.CHECK_HASH_SECRET, process.env.GEMINI_MODEL, new Date(), "check-v3-assessment-metadata");
     const reserved = await operator.rpc("reserve_check", { p_scope: scope, p_key: hashes.key, p_subject: hashes.subject, p_url: false });
     assert.equal(reserved.error, null); assert.equal(reserved.data.status, "reserved");
     const draft = { claim: input.input, category: "education", verdict: "unverified", reviewStatus: "draft", summary: "Fixture pengujian browser.", reason: "Tidak ada bukti nyata dalam fixture ini.", limitations: ["Fixture fiktif, bukan pemeriksaan fakta nyata."], evidenceIds: [] };
@@ -118,16 +120,57 @@ try {
     await page.getByRole("button", { name: "Periksa Sekarang" }).click();
     const response = await received; assert.equal(response.status(), 200); assert.equal((await response.json()).cached, true);
     const result = page.getByRole("status", { name: "Hasil awal pemeriksaan" }); await result.waitFor();
-    assert.match(await result.innerText(), /Belum dapat diverifikasi/); assert.match(await result.innerText(), /Belum ada kandidat/);
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Hasil awal pemeriksaan");
+    assert.match(await result.innerText(), /Belum dapat diverifikasi/);
+    assert.equal(await result.getByRole("heading", { name: "Jangan sebarkan dulu", exact: true }).isVisible(), true);
+    assert.equal(await result.locator("details").evaluate(element => element.open), false);
     assert.equal((await fetch(`${base}/reports/${completed.data.id}`)).status, 404);
     await audit(page, "hasil awal mobile"); await page.screenshot({ path: "artifacts/qa/check-result-mobile.png", fullPage: true });
+    await result.locator("summary").focus(); await page.keyboard.press("Enter");
+    assert.equal(await result.locator("details").evaluate(element => element.open), true);
+    assert.match(await result.innerText(), /Belum ada kandidat/); await audit(page, "detail hasil dengan keyboard");
+    await page.keyboard.press("Enter"); assert.equal(await result.locator("details").evaluate(element => element.open), false);
+  });
+  await check("penilaian otomatis Valid/Hoaks di cache, sumber, privasi draft dan aksesibilitas", async () => {
+    for (const verdict of ["valid", "hoax"]) {
+      const input = { inputType: "text", category: "education", input: `Fixture ${randomUUID()}: skor fiktif Sekolah Contoh pada 2025 adalah 42.` };
+      const text = verdict === "valid" ? input.input : input.input.replace("adalah 42", "adalah 41");
+      const sources = normalizeWebResults({ results: ["https://example.org/qa-assessment", "https://example.net/qa-assessment"].map(url => ({ url, title: "Fixture QA, bukan fakta", raw_content: text })) }, input.input, new Date().toISOString()).map(source => ({ ...source, excerpt: text, quoteSpan: { start: 0, end: text.length } }));
+      const evidenceComparison = { status: "compared", comparisons: sources.map(source => ({ evidenceId: source.id, relation: verdict === "valid" ? "supports" : "contradicts", coverage: "full", quote: text,
+        context: { actor: "matches", time: "matches", location: "matches", event: "matches" }, provenance: { documentHash: source.contentHash, span: source.quoteSpan } })) };
+      const draft = { claim: input.input, category: "education", verdict: "unverified", reviewStatus: "draft", summary: "Fixture penilaian otomatis, bukan fakta nyata.", reason: "Fixture QA untuk dua label dan draft privat.", limitations: ["Fixture fiktif pengujian."], evidenceIds: sources.map(source => source.id) };
+      const document = buildAnalysisDocument({ status: "draft_ready", sources, evidenceComparison, draft });
+      assert.equal(document.assessment.verdict, verdict);
+      const hashes = checkHashes(input, "fixture", process.env.CHECK_HASH_SECRET, process.env.GEMINI_MODEL, new Date(), "check-v3-assessment-metadata");
+      const reserved = await operator.rpc("reserve_check", { p_scope: scope, p_key: hashes.key, p_subject: hashes.subject, p_url: false }); assert.equal(reserved.error, null);
+      const completed = await operator.rpc("complete_check", { p_scope: scope, p_key: hashes.key, p_token: reserved.data.token, p_document: { ...document, limitations: draft.limitations }, p_input_type: "text", p_url: null, p_analysis: true });
+      assert.equal(completed.error, null); ownedReports.add(completed.data.id); assessmentReports.push({ id: completed.data.id, verdict });
+      await page.getByLabel("Klaim yang ingin diperiksa").fill(input.input);
+      const received = page.waitForResponse(r => r.url() === `${base}/api/check`); await page.getByRole("button", { name: "Periksa Sekarang" }).click();
+      const response = await received; assert.equal(response.status(), 200); const body = await response.json(); assert.equal(body.cached, true); assert.equal(body.verdict, verdict);
+      const result = page.getByRole("status", { name: "Hasil awal pemeriksaan" }); await result.waitFor();
+      assert.equal(await result.locator(`.verdict-${verdict}`).count(), 1); assert.equal(await result.locator("blockquote").count(), 2);
+      assert.match(await result.innerText(), /penilaian otomatis/i); assert.equal((await fetch(`${base}/reports/${completed.data.id}`)).status, 404);
+      assert.equal(await result.getByRole("heading", { name: verdict === "valid" ? "Ada bukti yang mendukung" : "Jangan sebarkan", exact: true }).isVisible(), true);
+      assert.equal(await result.locator("details").evaluate(element => element.open), false);
+      await audit(page, `penilaian ${verdict} mobile`); await page.screenshot({ path: `artifacts/qa/check-${verdict}-mobile.png`, fullPage: true });
+      await result.locator("summary").click(); assert.equal(await result.locator("blockquote").first().isVisible(), true);
+      await audit(page, `sumber penilaian ${verdict} mobile`);
+    }
   });
   await check("login admin, CRUD UI, approval, XSS escaping dan konfirmasi", async () => {
     await open(page, "/admin/login");
     await page.getByLabel("Email admin").fill(user.email); await page.getByLabel("Kata sandi", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Tampilkan kata sandi" }).click(); assert.equal(await page.getByLabel("Kata sandi", { exact: true }).getAttribute("type"), "text");
     await page.getByRole("button", { name: "Masuk sebagai admin" }).click(); await page.waitForURL(`${base}/admin`);
-    await audit(page, "antrean mobile"); await page.getByRole("link", { name: "Buat draft" }).click();
+    await audit(page, "antrean mobile");
+    for (const item of assessmentReports) {
+      await open(page, `/admin/${item.id}`); await page.getByRole("heading", { name: "Penilaian otomatis saat pemeriksaan" }).waitFor();
+      assert.equal(await page.locator(`.verdict-${item.verdict}`).count(), 1);
+      assert.equal(await page.getByLabel("Hasil tinjauan", { exact: true }).inputValue(), "unverified");
+      assert.equal(await page.getByRole("button", { name: "Setujui dan publikasikan" }).isDisabled(), true);
+    }
+    await open(page, "/admin"); await page.getByRole("link", { name: "Buat draft" }).click();
     const claim = `${fixtureMarker}: <img src=x onerror="window.__qaXss=1"> bukan klaim berita nyata.`;
     await page.getByLabel("Klaim yang diperiksa").fill(claim);
     await page.getByLabel("Ringkasan publik").fill("Fixture browser fiktif; bukan hasil verifikasi nyata.");

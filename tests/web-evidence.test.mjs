@@ -92,7 +92,7 @@ test("fallback requires reservation, compares full content and preserves negatio
   const source = candidate(); let webCalls = 0; let analysisCalls = 0;
   const compare = createEvidenceComparator({ enabled: true, apiKey: "FAKE", model: "fixture", generate: async request => {
     const input = JSON.parse(request.contents); assert.equal(input.documents[0].sentences[0].text, quote);
-    return { text: JSON.stringify({ comparisons: [{ evidenceId: source.id, relation: "contradicts", quoteSentenceId: 0,
+    return { text: JSON.stringify({ comparisons: [{ evidenceId: source.id, relation: "contradicts", coverage: "full", quoteSentenceId: 0,
       context: { actor: "matches", time: "matches", location: "unknown", event: "unknown" } }] }) };
   } });
   const make = search => createClaimReviewPipeline({ extract: async () => ({ status: "extracted", claim: { text: claim, category: "education" } }),

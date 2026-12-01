@@ -3,6 +3,8 @@
 ## Assets
 Gemini key, Supabase admin auth/session, service role key (if any), unpublished draft reports, report sources, user-submitted URLs.
 
+AI-02 memisahkan penilaian otomatis pengguna dari verdict editorial/publikasi. Penilaian berbasis isi/quote/coverage/konteks dan beberapa kelompok sumber; metadata/konflik/kurang bukti tetap unverified. Assessment tersimpan di report_private, RPC completion tetap service-only/lease/atomik dan reports tetap draft/unverified sampai keputusan admin. Preview check boleh tiga verdict, bukan izin SELECT draft atau publish. Model context/coverage tetap inferensi, bukan jaminan kebenaran. Detail pengujian dan batas: [AI-02](23_AUTOMATED_ASSESSMENT.md).
+
 DATA-04 menambah TAVILY_API_KEY server-only. Query klaim dikirim ke Tavily; maksimum 3 sumber dan satu batch Extract, basic tanpa retry/upgrade. Sumber/kalimat/output model tetap untrusted. Model memilih ID kalimat dan server mengambil quote asli; tidak mengeksekusi instruksi halaman. Raw artikel hanya dalam memori, DB menyimpan quote minimum/hash/span. Budget web dibatasi PostgreSQL service-only per lease dan hari; cache policy berubah tanpa mereset budget subject. Log hanya label tahap/status allowlist. Batas/tarif/terms: [DATA-04](22_TAVILY_EVIDENCE.md), [harga](21_WEB_SEARCH_PRICING.md).
 
 ## Risks → controls

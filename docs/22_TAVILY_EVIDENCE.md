@@ -1,5 +1,7 @@
 # DATA-04 — pencarian web dan pembandingan isi sumber
 
+**Pembaruan AI-02:** hasil pengguna kini berupa penilaian otomatis Valid/Hoaks/unverified sesuai gate bukti; hasil editorial/publikasi tetap admin dan draft privat. Penjelasan hasil selalu unverified pada riwayat DATA-04 berikut berlaku sebelum AI-02. Cache policy kini v3, migrasi terbaru 0008, comparator menambah coverage. Lihat [aturan terkini](23_AUTOMATED_ASSESSMENT.md).
+
 Pengguna memilih **Tavily untuk retrieval, Gemini untuk klaim/query dan pembandingan, draft/admin untuk keputusan editorial**, setelah peninjauan terms Google Grounding. Bukti/status akhir ada di TASKS.md dan docs/09_TEST_PLAN.md. Tidak mengaktifkan paid plan, billing, PAYG atau deployment otomatis.
 
 ## Implementasi

@@ -1,6 +1,8 @@
 import Link from "next/link";
-import { categories, verdicts } from "@/lib/reports/validation.mjs";
+import { categories } from "@/lib/reports/validation.mjs";
 import { loadPublicReports } from "@/lib/reports/public-server";
+import { VerdictBadge } from "./verdict-badge";
+export { VerdictBadge } from "./verdict-badge";
 
 export type PublicReportSummary = { id: string; claim: string; category: string; verdict: string; reviewStatus: string; summary: string; publishedAt: string; updatedAt: string };
 export type PublicReportSource = { id: string; url: string | null; title: string; publisher: string | null; excerpt: string | null; publishedAt: string | null; reviewedAt: string | null; collectedAt: string; kind: string; matchedClaim: string | null };
@@ -9,10 +11,6 @@ export const reportCategory = (value: string) => categories[value as keyof typeo
 export function ReportDate({ value }: { value: string | null }) {
   if (!value || !Number.isFinite(Date.parse(value))) return <span>Tidak tersedia</span>;
   return <time dateTime={value}>{new Intl.DateTimeFormat("id-ID", { dateStyle: "long", timeZone: "Asia/Jakarta" }).format(new Date(value))}</time>;
-}
-export function VerdictBadge({ value }: { value: string }) {
-  const kind = value === "valid" ? "valid" : value === "hoax" ? "hoax" : "unverified";
-  return <span className={`badge verdict-${kind}`}><span aria-hidden="true">{kind === "valid" ? "✓" : kind === "hoax" ? "×" : "?"}</span>{verdicts[kind]}</span>;
 }
 export function PublicReportRows({ reports }: { reports: PublicReportSummary[] }) {
   return <div className="public-report-list">{reports.map(report => <article className="card public-report-row" key={report.id}>

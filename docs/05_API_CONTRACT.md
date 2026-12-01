@@ -1,6 +1,8 @@
 # API Contract — CekFakta
 
 ## Pemeriksaan terintegrasi — INT-01
+
+**Pembaruan AI-02:** POST check mengembalikan `verdict` penilaian otomatis valid/hoax/unverified, `assessmentType: automated`, tetap `reviewStatus: draft`. Valid/hoax hanya dari isi/quote/konteks yang memenuhi gate, bukan metadata atau confidence. `reports.verdict` editorial tetap unverified sampai keputusan admin, dan seluruh reports publik tetap published-only. Penilaian asli disimpan di report_private.automated_assessment, terbaca hanya oleh admin. Cache v3 memisahkan hasil lama; budget/rate tetap. Kontrak/rubrik: [AI-02](23_AUTOMATED_ASSESSMENT.md). Pernyataan seluruh hasil otomatis unverified pada riwayat INT-01 di bawah adalah perilaku sebelum AI-02.
 - `GET /api/health` → `200 {"ok":true,"service":"cekfakta","mode":"integrated"}` (liveness, bukan jaminan kesiapan provider).
 - `POST /api/check` memakai provider server, shared DB rate/budget/lease/cache, ekstraksi teks/URL aman dan penyimpanan draft/provenance atomik. Hasil otomatis selalu unverified/draft. Konfigurasi/provider yang tidak siap -> 503, bukan hasil contoh atau validation-only.
 - URL opsional lewat PUBLIC_URL_CHECK_ENABLED; false -> 422 dengan saran memakai teks. No factual claim -> 422 tanpa report. Tidak ada auto-publish. Detail batas/cache/config/keamanan: [Integrasi pemeriksaan](19_CHECK_INTEGRATION.md).

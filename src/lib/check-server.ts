@@ -25,6 +25,6 @@ const review: typeof reviewPipeline = async (...args) => {
 };
 const check = createCheckService({ client: createWorkerClient(), review, retrieveArticle: retrieveSubmittedArticle,
   secret: process.env.CHECK_HASH_SECRET, model: process.env.GEMINI_MODEL, scope: process.env.CHECK_BUDGET_NAMESPACE || "public-v1",
-  enabled, urlEnabled: process.env.PUBLIC_URL_CHECK_ENABLED === "true", policy: webEnabled ? "check-v2-tavily" : "check-v1" });
+  enabled, urlEnabled: process.env.PUBLIC_URL_CHECK_ENABLED === "true", policy: webEnabled ? "check-v3-assessment-web" : "check-v3-assessment-metadata" });
 export const checkRequest = (payload: unknown, headers: Headers) => check(payload, requestSubject(headers, process.env.CHECK_TRUSTED_IP_HEADER));
 export const checkAdminRequest = (payload: unknown, userId: string) => check(payload, `admin:${userId}`);

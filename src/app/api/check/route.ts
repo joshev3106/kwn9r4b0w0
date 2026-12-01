@@ -31,6 +31,7 @@ export async function POST(request: Request) {
     const code = error instanceof CheckError ? error.code : "service_unavailable";
     const status = error instanceof CheckError ? error.status : 503;
     const message = checkMessages[code as keyof typeof checkMessages] || checkMessages.service_unavailable;
+    console.warn(`cekfakta_check_api_error: [${status}] ${code}: ${error instanceof Error ? error.message : String(error)}`);
     return NextResponse.json({ error: { code, message } }, { status, headers: { "Cache-Control": "no-store",
       ...(error instanceof CheckError && error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {}) } });
   }

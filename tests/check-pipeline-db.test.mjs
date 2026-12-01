@@ -13,7 +13,7 @@ test("check RPCs enforce backend-only limits, leases, atomic draft save and cach
     create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     grant usage on schema public,auth to anon,authenticated,service_role;
     grant execute on function auth.uid() to anon,authenticated,service_role;`);
-  for (const name of ["0001_schema.sql","0002_access_hardening.sql","0003_source_provenance.sql","0004_admin_reports.sql","0005_check_pipeline.sql","0006_web_evidence.sql","0007_web_credit_budget.sql"]) await db.exec(await readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8"));
+  for (const name of ["0001_schema.sql","0002_access_hardening.sql","0003_source_provenance.sql","0004_admin_reports.sql","0005_check_pipeline.sql","0006_web_evidence.sql","0007_web_credit_budget.sql","0008_automated_assessment.sql"]) await db.exec(await readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8"));
   const key = "a".repeat(64), subject = "b".repeat(64);
   const sources = normalizeFactCheckResponse({ claims: [{ text: "Klaim fiktif untuk uji pipeline publik.", claimReview: [{ url: "https://example.org/pipeline-fixture", title: "Fixture pipeline", publisher: { name: "Penerbit fixture" } }] }] }, new Date().toISOString());
   const analysis = { status: "draft_ready", sources, draft: { claim: "Klaim fiktif untuk uji pipeline publik.", category: "education", verdict: "unverified", reviewStatus: "draft", summary: "Bukti fixture belum cukup.", reason: "Bukan pemeriksaan fakta nyata.", limitations: ["Fixture pengujian."], evidenceIds: [sources[0].id] } };
@@ -105,5 +105,23 @@ test("check RPCs enforce backend-only limits, leases, atomic draft save and cach
     await role("service_role"); const bad=await reserve("web-bad");
     await assert.rejects(complete("web-bad",bad.token,{...doc,candidates:[{...row,provider:null}]}), error=>["22023","23514"].includes(error.code));
     await assert.rejects(complete("web-bad",bad.token,{...doc,candidates:[{...row,quote_end:0}]}), error=>error.code==="23514");
+  });
+  await t.test("automated valid/hoax preview remains a private editorial draft and cache cannot publish it", async () => {
+    const text="Kutipan fiktif yang memenuhi bentuk provenance untuk uji SQL saja.";
+    const candidates=normalizeWebResults({results:["https://example.org/fixture","https://example.net/fixture"].map(url=>({url,title:"Fixture SQL bukan fakta",raw_content:text}))},analysis.draft.claim,new Date().toISOString()).map(source=>webSourcePayload({...source,excerpt:text,quoteSpan:{start:0,end:text.length}}));
+    for(const verdict of ["valid","hoax"]){
+      await role("service_role");const job=await reserve(`assessment-${verdict}`);
+      const assessment={verdict,reason:"Fixture SQL, bukan keputusan fakta.",reasonCode:verdict==="valid"?"supported":"contradicted",evidenceIds:candidates.map(source=>source.candidate_key),policyVersion:"evidence-v1"};
+      const preview=await complete(`assessment-${verdict}`,job.token,{...document,candidates,assessment});
+      assert.equal(preview.verdict,verdict);assert.equal(preview.assessmentType,"automated");assert.equal(preview.reviewStatus,"draft");
+      assert.deepEqual((await reserve(`assessment-${verdict}`)).preview,preview);
+      await db.exec("reset role");const row=(await db.query("select r.verdict,r.review_status,p.automated_assessment from public.reports r join public.report_private p on p.report_id=r.id where r.id=$1",[preview.id])).rows[0];
+      assert.equal(row.verdict,"unverified");assert.equal(row.review_status,"draft");assert.equal(row.automated_assessment.verdict,verdict);
+      await role("anon");assert.equal((await db.query("select count(*) as n from public.reports where id=$1",[preview.id])).rows[0].n,0);
+      await assert.rejects(db.exec("select automated_assessment from public.report_private"),error=>error.code==="42501");
+    }
+    await role("service_role");const bad=await reserve("assessment-forged");
+    await assert.rejects(complete("assessment-forged",bad.token,{...document,assessment:{verdict:"valid",reason:"Bukti palsu.",reasonCode:"supported",evidenceIds:[],policyVersion:"evidence-v1"}}),error=>error.code==="22023");
+    await assert.rejects(complete("assessment-forged",bad.token,{...document,assessment:{verdict:"valid",reason:"Bukti palsu.",reasonCode:"supported",evidenceIds:["invented"],policyVersion:"evidence-v1"}}),error=>error.code==="22023");
   });
 });

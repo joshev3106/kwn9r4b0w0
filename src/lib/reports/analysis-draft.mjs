@@ -1,5 +1,6 @@
 import { sourcePayload } from "../evidence/source-repository.mjs";
 import { validateDraft } from "./validation.mjs";
+import { assessEvidence } from "../analysis/automated-assessment.mjs";
 
 /** Internal sink for policy-guarded analysis. Never accept a proposed model verdict. */
 export function buildAnalysisDocument(result) {
@@ -13,7 +14,9 @@ export function buildAnalysisDocument(result) {
   const document = validateDraft({ claim: draft.claim, category: draft.category, verdict: "unverified", summary: draft.summary,
     reasoning: draft.reason, adminNotes: draft.limitations.join("\n"), sources: [] }, true);
   if (!document) throw new Error("invalid_analysis_draft");
-  return { ...document, candidates };
+  // Recompute: never accept a raw model verdict or caller-supplied assessment.
+  const assessment = assessEvidence({ claim: draft.claim, sources: result.sources, comparison: result.evidenceComparison });
+  return { ...document, candidates, assessment };
 }
 export async function saveAnalysisDraft(client, result) {
   const document = buildAnalysisDocument(result);

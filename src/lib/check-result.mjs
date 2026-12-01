@@ -1,6 +1,7 @@
-import { safeSourceUrl, validId, categories } from "./reports/validation.mjs";
+import { safeSourceUrl, validId, categories, verdicts } from "./reports/validation.mjs";
 export function parseCheckResult(body) {
-  if (!body || body.mode !== "analysis" || !validId(body.id) || body.verdict !== "unverified" || body.reviewStatus !== "draft"
+  if (!body || body.mode !== "analysis" || !validId(body.id) || !Object.hasOwn(verdicts, body.verdict) || body.reviewStatus !== "draft"
+    || (body.verdict !== "unverified" && (body.assessmentType !== "automated" || body.analysisAvailable !== true))
     || typeof body.analysisAvailable !== "boolean" || typeof body.cached !== "boolean" || !Object.hasOwn(categories, body.category)
     || typeof body.claim !== "string" || body.claim.length > 5000 || typeof body.summary !== "string" || body.summary.length > 3000
     || typeof body.reason !== "string" || body.reason.length > 8000 || typeof body.notice !== "string" || body.notice.length > 500
@@ -18,6 +19,7 @@ export function parseCheckResult(body) {
       publishedAt: source.publishedAt ?? null, excerpt: source.excerpt ?? null, kind: source.kind ?? "claim_review_metadata" });
   }
   const limitations = /** @type {string[]} */ (body.limitations);
-  return { id: body.id, claim: body.claim, category: body.category, verdict: "unverified", reviewStatus: "draft", summary: body.summary,
+  if (body.verdict !== "unverified" && sources.filter(source => source.kind === "web_source_content" && source.excerpt && source.excerpt.length >= 20).length < 2) return null;
+  return { id: body.id, claim: body.claim, category: body.category, verdict: /** @type {"unverified"|"valid"|"hoax"} */ (body.verdict), reviewStatus: "draft", summary: body.summary,
     reason: body.reason, analysisAvailable: body.analysisAvailable, cached: body.cached, limitations, notice: body.notice, sources };
 }

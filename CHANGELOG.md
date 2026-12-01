@@ -1,5 +1,22 @@
 # Changelog
 
+## AI-03 — Unified Full Wrapper fact-checking & prompting sumber terpercaya
+- Menyederhanakan orchestrasi pembandingan bukti menjadi Unified Full Wrapper. Menghilangkan perakitan kalimat manual kaku dan pemecahan string buatan yang membuat hasil bahasa robotik dan rentan gagal.
+- Mengintegrasikan prompt engineering yang secara tegas mewajibkan AI memverifikasi klaim dan menentukan penilaian (valid/hoax/unverified) HANYA berdasarkan sumber terpercaya (media massa terverifikasi Dewan Pers, lembaga pemeriksa fakta resmi Mafindo/CekFakta, situs pemerintah .go.id, lembaga pendidikan/riset .ac.id, organisasi internasional ternama), serta menolak/mendiskualifikasi blog pribadi, clickbait, dan media sosial tanpa verifikasi.
+- Menghasilkan ringkasan (summary) yang informatif dan lugas serta penjelasan (reason) komprehensif yang mengalir alami dalam Bahasa Indonesia, dengan tetap mengikat kutipan bukti nyata dan validasi keamanan minimal 2 kelompok domain sumber berbeda untuk verdict otomatis.
+- Menambahkan pengujian regresi full wrapper; seluruh 125 unit/SQL tests, lint, typecheck, dan production build lulus tanpa celah regresi.
+
+## FE-03 — arahan langsung pada hasil pemeriksaan
+- Sesuai target pengguna awam, hasil kini menampilkan Jangan sebarkan dulu / Jangan sebarkan / Ada bukti yang mendukung lebih dahulu, alasan singkat dan badge fakta tetap terlihat.
+- Penjelasan panjang/sumber/quote/batasan/status draft dapat dibuka lewat Lihat alasan dan sumber dengan kontrol native, keyboard/focus dan target sentuh 48px. Fokus/scroll otomatis ke hasil tanpa animasi agar respons langsung terlihat.
+- Perubahan hanya presentasi, bukan membuat ketiadaan bukti menjadi hoaks. Model/gate/API/DB/admin approval tetap; acceptance dan status akhir di TASKS.md/docs/09. Tidak ada panggilan provider tambahan/billing/migrasi/deploy/push pada FE-03.
+
+## AI-02 — penilaian otomatis terpisah dari publikasi
+- Hasil check kini menampilkan Valid/Hoaks/Belum Terverifikasi sesuai isi bukti; tidak lagi dipaksa unverified hanya karena belum disetujui admin. Coverage seluruh klaim, konteks, quote/hash/span, angka/tahun dan beberapa kelompok sumber searah diperlukan. Metadata, konflik (termasuk sanggahan parsial), bukti parsial/tidak memadai tetap unverified.
+- Migrasi 0008 lokal menyimpan assessment privat bersama draft/sumber/audit/cache atomik. Preview verdict otomatis berbeda dari reports.verdict editorial yang tetap unverified/draft; admin menentukan hasil editorial dan approval sebelum published. Cache policy v3 tanpa reset budget, key atau akun.
+- Badge reusable dan UI hasil/admin membedakan penilaian otomatis dan publikasi; public reports tetap published-only. Docs/23 dan kontrak/kebijakan utama diperbarui sesuai permintaan pengguna sesudah checkpoint d6a6cff.
+- Verify akhir PASS 124 unit/SQL/lint/typecheck/build; browser/axe lengkap tiga label/admin/publish/privacy PASS. Live 18% PISA -> Valid, hipotesis salah 100% -> Hoaks; contoh skor/bukti konflik -> unverified. Seluruh probe bersih; draft nyata dev yang menemui konflik tetap untuk admin. Tidak menjamin semua input atau pencarian ulang menghasilkan keputusan sama. Tidak push/deploy/cloud/billing baru.
+
 ## DATA-05 — perbaikan pilihan kutipan pada input pengguna
 - Dua request pengguna masih gagal invalid_quote. Ubah schema rentang ID kalimat global menjadi varian per sumber dan enum kalimat quotable milik sumber itu; dokumen tanpa kalimat layak hanya boleh unclear/null. Guard backend tidak dilonggarkan.
 - Tambah regresi schema sumber/navigasi/kalimat tak layak serta contoh input di docs/22. Uji langsung web pengguna PASS HTTP 200, 3 sumber/3 quote/unverified/draft; replay formulir mobile cache ID sama/3 quote/tanpa overflow PASS. Draft nyata disimpan untuk admin, tidak publish. Status checks final di TASKS.md.

@@ -9,7 +9,7 @@ export async function GET(request: Request, context: Context) {
   if (!validId(id)) return fail(400, "invalid_input", "ID laporan tidak valid.");
   try {
     const [report, audit] = await Promise.all([
-      auth.access.supabase.from("reports").select("*,report_sources(*),report_private(admin_notes)").eq("id", id).maybeSingle(),
+      auth.access.supabase.from("reports").select("*,report_sources(*),report_private(admin_notes,automated_assessment)").eq("id", id).maybeSingle(),
       auth.access.supabase.from("report_audit").select("id,action,happened_at,actor_id").eq("report_id", id).order("happened_at", { ascending: false }).limit(50),
     ]);
     if (report.error || audit.error) return databaseFailure(report.error || audit.error!);

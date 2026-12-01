@@ -1,8 +1,15 @@
 ﻿"use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { parseCheckInput } from "@/lib/check-input.mjs";
 import { parseCheckResult } from "@/lib/check-result.mjs";
+import { VerdictBadge } from "./verdict-badge";
+
+const resultGuidance = {
+  valid: { title: "Ada bukti yang mendukung", description: "Periksa sumber dan tanggalnya sebelum membagikan kabar ini." },
+  hoax: { title: "Jangan sebarkan", description: "Bukti yang ditemukan membantah klaim ini. Jangan teruskan pesan ini sebagai fakta." },
+  unverified: { title: "Jangan sebarkan dulu", description: "Kabar ini belum bisa dipastikan. Tunggu bukti yang jelas sebelum meneruskannya." },
+};
 
 export function CheckForm() {
   const id = useId();
@@ -12,6 +19,13 @@ export function CheckForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<ReturnType<typeof parseCheckResult>>(null);
+  const guidance = result ? resultGuidance[result.verdict] : null;
+  const resultRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    resultRef.current?.focus({ preventScroll: true });
+    resultRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+  }, [result]);
   const busy = useRef(false);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   function clearFeedback() { setError(""); setResult(null); }
@@ -65,19 +79,26 @@ export function CheckForm() {
           <select id={`${id}-category`} value={category} onChange={e => { setCategory(e.target.value); clearFeedback(); }}><option value="education">Pendidikan</option><option value="politics">Politik</option><option value="conservation">Konservasi Alam</option></select>
         </div><button className="button primary" type="submit" disabled={loading}>{loading ? "Memproses klaim…" : "Periksa Sekarang"}<span aria-hidden="true">→</span></button></div>
       </fieldset>
-      <div aria-live="polite">{loading && <p className="hint">Memproses masukan, mencari referensi, dan menyiapkan hasil awal. Proses dapat memerlukan waktu; laporan tetap menunggu tinjauan admin.</p>}</div>
+      <div aria-live="polite">{loading && <p className="hint">Sedang memeriksa kabar dan mencari sumber pendukung. Hasil akan tampil di sini.</p>}</div>
       {error && <div id={`${id}-error`} className="alert error" role="alert">{error} Anda dapat memperbaiki input atau mencoba kembali.</div>}
-      <p className="form-note">Hasil awal membantu peninjauan bukti dan belum menjadi keputusan fakta. Tanpa bukti yang memadai, hasil tetap belum dapat diverifikasi. Hindari mengirim data pribadi atau rahasia.</p>
+      <p className="form-note">Penilaian otomatis berdasarkan bukti yang ditemukan. Tanpa bukti yang memadai, hasil tetap belum dapat diverifikasi. Publikasi laporan memerlukan persetujuan admin. Hindari mengirim data pribadi atau rahasia.</p>
     </form>
-    {result && <section className="card result" role="status" aria-label="Hasil awal pemeriksaan"><span className="badge inconclusive"><span aria-hidden="true">?</span> Belum dapat diverifikasi</span><h2>{result.claim}</h2><p>{result.summary}</p><p>{result.reason}</p><p className="notice">{result.notice}</p><p className="hint">{result.cached ? "Menampilkan hasil awal tersimpan untuk masukan yang sama." : "Draft tersimpan untuk tinjauan admin."} {result.analysisAvailable ? "Analisis membantu peninjauan; kecocokan konteks tetap diperiksa admin." : "Pencarian tidak menyediakan kandidat; tahap analisis model tidak dijalankan."}</p>
-      {result.sources.length > 0 ? <><h3>Kandidat referensi</h3><ul>{result.sources.map((source, index) => <li key={`${source.url}-${index}`}>
+    {result && guidance && <section ref={resultRef} tabIndex={-1} className="card result" role="status" aria-label="Hasil awal pemeriksaan">
+      <div className="result-guidance"><p className="eyebrow">Saran untuk Anda</p><h2>{guidance.title}</h2><p>{guidance.description}</p><VerdictBadge value={result.verdict} /></div>
+      <p className="result-caveat">Ini penilaian otomatis berdasarkan bukti yang ditemukan, bukan kepastian.</p>
+      <div className="result-claim"><h3>Kabar yang diperiksa</h3><p>{result.claim}</p></div>
+      <details className="result-details"><summary>Lihat alasan dan sumber</summary>
+      <div className="result-details-content"><p className="eyebrow">Penilaian otomatis</p><p>{result.summary}</p><p>{result.reason}</p>
+      {result.sources.length > 0 ? <><h3>Sumber yang ditemukan</h3><ul>{result.sources.map((source, index) => <li key={`${source.url}-${index}`}>
         <a className="text-link" href={source.url} target="_blank" rel="noopener noreferrer">{source.title} ↗</a>
         <p className="hint">{source.publisher} · {source.kind === "claim_review_metadata" ? "Tanggal ulasan" : "Tanggal terbit"}: {(source.kind === "claim_review_metadata" ? source.reviewedAt : source.publishedAt) ? new Date((source.kind === "claim_review_metadata" ? source.reviewedAt : source.publishedAt)!).toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta" }) : "Tidak tersedia"}</p>
-        {source.kind === "web_source_content" && <p className="hint">Isi sumber dibaca untuk pembandingan. {source.excerpt ? "Kutipan di bawah dicocokkan dengan teks yang tersedia." : "Belum ada kutipan relevan yang dipilih model."}</p>}
+        {source.kind === "web_source_content" && <p className="hint">Isi sumber dibaca untuk pembandingan. {source.excerpt ? "Kutipan di bawah dicocokkan dengan teks yang tersedia." : "Belum ada kutipan yang cukup relevan."}</p>}
         {source.kind === "web_search_metadata" && <p className="hint">Tautan ditemukan, tetapi isi sumber belum dapat dibaca. Tautan ini belum menjadi bukti isi klaim.</p>}
         {source.excerpt && <blockquote className="source-excerpt">{source.excerpt}</blockquote>}
       </li>)}</ul></> : <p>Belum ada kandidat referensi yang ditemukan untuk klaim ini.</p>}
-      <ul className="hint">{result.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul><p className="hint">ID draft: {result.id}. Draft belum tersedia pada daftar laporan publik.</p>
+      <ul className="hint">{result.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      <p className="notice">{result.notice}</p><p className="hint">{result.cached ? "Menampilkan penilaian tersimpan untuk masukan yang sama." : "Penilaian selesai. Draft tersimpan untuk tinjauan publikasi oleh admin."}</p>
+      <p className="hint">ID draft: {result.id}. Draft belum tersedia pada daftar laporan publik.</p></div></details>
     </section>}
   </div>;
 }

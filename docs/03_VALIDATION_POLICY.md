@@ -3,6 +3,12 @@
 ## Principle
 System verifies **specific factual claims**, not entire domain credibility, political alignment, writing style, or social popularity. Verdicts are evidence-based and subject to human moderation.
 
+## AI-02 — penilaian pengguna berbeda dari laporan editorial
+
+Sesuai permintaan pengguna sesudah checkpoint MVP-01, hasil check boleh menampilkan **penilaian otomatis** Valid/Hoaks bila isi/quote lengkap, seluruh konteks cocok, dan minimal dua kelompok domain memberi bukti searah. Metadata, bukti parsial, konteks tidak diketahui, konflik atau angka/tahun tidak cocok tetap unverified. Coverage/context adalah inferensi model, bukan jaminan kebenaran; jangan memberi persentase kepastian.
+
+`reports.verdict` tetap hasil editorial (awal unverified/draft), sedangkan penilaian otomatis disimpan terpisah secara privat dan ditampilkan pada hasil check/admin. Admin menentukan hasil editorial dan menyetujui publikasi sebelum laporan tampil pada kumpulan publik. Kebijakan lama yang memaksa semua penilaian pengguna unverified tidak berlaku pada hasil check AI-02. Detail gate, kontrak dan keterbatasan: [AI-02](23_AUTOMATED_ASSESSMENT.md).
+
 ## Steps
 1. Extract one or more checkable claims from input text/URL. Preserve quoted text, publish date, entity and scope. Refuse if no factual claim found.
 2. Retrieve sources with usable URLs (fact-check organizations and/or primary evidence) and store title, origin, evidence date, retrieval time, snippet and citation/anchor.

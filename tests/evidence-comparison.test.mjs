@@ -8,7 +8,7 @@ import { createEvidenceAnalyzer } from "../src/lib/analysis/evidence-analysis.mj
 const claim = "Sekolah Fiktif tidak ditutup di Kota Contoh pada 2025.";
 const sources = () => normalizeFactCheckResponse({ claims: [{ text: claim, claimReview: [{ url: "https://example.org/compare-fixture", title: "Fixture fiktif", publisher: { name: "Penerbit fiktif" } }] }] }, "2026-10-24T00:00:00Z");
 const input = () => ({ claim, category: "education", sources: sources(), documents: [{ evidenceId: sources()[0].id, sourceUrl: sources()[0].url, text: claim, retrievedAt: "2026-10-24T00:00:00Z" }] });
-const item = changes => ({ evidenceId: sources()[0].id, relation: "supports", quote: claim, context: { actor: "matches", time: "matches", location: "matches", event: "matches" }, ...changes });
+const item = changes => ({ evidenceId: sources()[0].id, relation: "supports", coverage: "full", quote: claim, context: { actor: "matches", time: "matches", location: "matches", event: "matches" }, ...changes });
 const json = changes => JSON.stringify({ comparisons: [item(changes)] });
 const selection = changes => { const { quote, ...value } = item(changes); return { ...value, quoteSentenceId: quote === null ? null : 0 }; };
 const selectionJson = changes => JSON.stringify({ comparisons: [selection(changes)] });
@@ -122,4 +122,27 @@ test("full-text pipeline keeps uncertain/conflicting context unverified even whe
   assert.equal(result.status, "draft_ready"); assert.equal(result.draft.verdict, "unverified"); assert.equal(result.draft.reviewStatus, "draft");
   assert.equal(result.policy.reason, "editorial_review_required"); assert.equal(result.evidenceComparison.comparisons[0].context.time, "differs");
   assert.match(result.draft.reason, /Isi sumber telah dibandingkan/); assert.equal(result.evidenceComparison.comparisons[0].contextVerified, false);
+});
+test("full wrapper generates unified verdict, natural summary, reasoning, and limitations from trusted sources", async () => {
+  const data = input();
+  const fullWrapperOutput = JSON.stringify({
+    verdict: "valid",
+    summary: "Berdasarkan penelusuran fakta dari media kredibel, klaim terbukti benar didukung bukti resmi.",
+    reason: "Pemeriksaan fakta mengonfirmasi bahwa sekolah tidak ditutup pada tahun 2025 sesuai rilis resmi dan pemberitaan terverifikasi.",
+    limitations: ["Penelusuran dibatasi dokumen digital yang dipublikasikan per tanggal pengecekan."],
+    comparisons: [selection({ relation: "supports", coverage: "full" })]
+  });
+  const compare = comparator({ generate: async request => {
+    assert.match(request.config.systemInstruction, /SUMBER TERPERCAYA/);
+    assert.match(request.config.systemInstruction, /Dewan Pers/);
+    return { text: fullWrapperOutput };
+  } });
+  const result = await compare(data);
+  assert.equal(result.status, "compared");
+  assert.equal(result.verdict, "valid");
+  assert.match(result.summary, /Berdasarkan penelusuran fakta/);
+  assert.match(result.reason, /Pemeriksaan fakta mengonfirmasi/);
+  assert.equal(result.limitations.length, 1);
+  assert.equal(result.comparisons.length, 1);
+  assert.equal(result.comparisons[0].quote, claim);
 });

@@ -36,17 +36,27 @@ try {
     try { if ((await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1000) })).ok) break; } catch { /* Startup. */ }
     if (i === 79) throw Error("Server belum siap."); await new Promise(resolve => setTimeout(resolve, 250));
   }
-  const payload = { inputType: "text", category: "education", input: "Berdasarkan laporan OECD melalui Programme for International Student Assessment (PISA) 2022, kemampuan siswa Indonesia dalam bidang membaca, matematika, dan sains masih berada di bawah rata-rata negara OECD." };
+  // --refute is an intentionally false test hypothesis, never a seeded report.
+  const atomic = process.argv.includes("--atomic") || process.argv.includes("--refute");
+  const payload = { inputType: "text", category: "education", input: process.argv.includes("--level2") || process.argv.includes("--level2-refute")
+    ? `Pada PISA 2022, ${process.argv.includes("--level2-refute") ? "100" : "hanya 18"} persen siswa Indonesia mencapai setidaknya Level 2 dalam matematika.`
+    : atomic
+    ? `Skor rata-rata matematika siswa Indonesia dalam PISA 2022 adalah ${process.argv.includes("--refute") ? "999" : "366"}.`
+    : "Berdasarkan laporan OECD melalui Programme for International Student Assessment (PISA) 2022, kemampuan siswa Indonesia dalam bidang membaca, matematika, dan sains masih berada di bawah rata-rata negara OECD." };
   const submit = () => fetch(`${base}/api/check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(95000) });
   stage = "pipeline live PISA";
   const response = await submit(); const raw = await response.json();
   if (!response.ok) { const code = ["web_search_unavailable", "analysis_unavailable", "service_unavailable", "no_factual_claim"].includes(raw.error?.code) ? raw.error.code : "request_failed"; throw Error(`HTTP ${response.status}: ${code}`); }
   const body = parseCheckResult(raw); assert.ok(body); assert.equal(body.cached, false);
   console.log(JSON.stringify({ phase: "retrieval", sourceKinds: body.sources.map(source => source.kind), domains: body.sources.map(source => new URL(source.url).hostname), excerpts: body.sources.filter(source => source.excerpt).length }));
-  assert.equal(body.verdict, "unverified"); assert.equal(body.reviewStatus, "draft"); assert.equal(body.analysisAvailable, true);
+  assert.ok(["valid", "hoax", "unverified"].includes(body.verdict)); assert.equal(body.reviewStatus, "draft"); assert.equal(body.analysisAvailable, true);
   assert.ok(body.sources.some(source => source.kind === "web_source_content"));
   assert.ok(body.sources.some(source => source.excerpt?.length >= 20));
   const db = createClient(status.API_URL, status.SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const editorial = await db.from("reports").select("verdict,review_status").eq("id",body.id).single();
+  assert.equal(editorial.error,null);assert.equal(editorial.data.verdict,"unverified");assert.equal(editorial.data.review_status,"draft");
+  const assessment=JSON.parse(sql(`select automated_assessment::text from public.report_private where report_id='${body.id}';`));
+  assert.equal(assessment.verdict,body.verdict);assert.equal(assessment.policyVersion,"evidence-v1");
   const rows = await db.from("report_sources").select("provider,content_hash,quote_start,quote_end,excerpt").eq("report_id", body.id);
   assert.equal(rows.error, null); assert.ok(rows.data.some(row => row.provider === "tavily" && row.content_hash && row.quote_end > row.quote_start && body.sources.some(source => source.excerpt === row.excerpt)));
   assert.equal((await fetch(`${base}/reports/${body.id}`)).status, 404);
@@ -60,12 +70,13 @@ try {
   await page.getByRole("button", { name: "Periksa Sekarang" }).click();
   assert.equal((await (await received).json()).cached, true);
   const result = page.getByRole("status", { name: "Hasil awal pemeriksaan" }); await result.waitFor();
-  assert.ok(await result.locator("blockquote").count()); assert.match(await result.innerText(), /Belum dapat diverifikasi/);
+  assert.ok(await result.locator("blockquote").count()); assert.match(await result.innerText(), /Penilaian otomatis/i);
+  await result.locator("summary").click(); assert.equal(await result.locator("blockquote").first().isVisible(), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze(); assert.deepEqual(axe.violations.map(item => item.id), []);
   assert.deepEqual(errors, []); await mkdir("artifacts/qa", { recursive: true });
   await page.screenshot({ path: "artifacts/qa/web-live-mobile.png", fullPage: true });
-  console.log(JSON.stringify({ status: "PASS", sources: body.sources.length, excerpts: body.sources.filter(source => source.excerpt).length,
+  console.log(JSON.stringify({ status: "PASS", automatedVerdict: body.verdict, assessmentReason: assessment.reasonCode, editorialVerdict: editorial.data.verdict, sources: body.sources.length, excerpts: body.sources.filter(source => source.excerpt).length,
     domains: body.sources.map(source => new URL(source.url).hostname), draftPersisted: true, publicRead: 404, cachedApiAndBrowser: true, browserAxe: "PASS" }));
   console.log("Hasil membuktikan retrieval/comparison/persistensi, bukan verdict kebenaran. Tidak ada publish atau aktivasi paid/billing.");
 } catch (error) {

@@ -28,6 +28,8 @@ flowchart TD
 ## Data flow
 Client → rate-limit + validate → normalize text/URL → evidence retrieval with provenance → LLM compares per-claim evidence → structured output (schema strict) → policy validator → draft persistence → admin review → published view.
 
+AI-02 memisahkan penilaian otomatis pengguna (Valid/Hoaks/unverified berdasarkan gate isi/quote/konteks) dari hasil editorial/publish admin. Hasil otomatis disimpan privat, preview ditampilkan saat check; public reports tetap published-only. [Kontrak dan gate](23_AUTOMATED_ASSESSMENT.md).
+
 ## Critical choice
 **Evidence retrieval is not the same as verdict.** Semantic similarity is for candidate finding only; perform entailment/contradiction + temporal-context verification. No evidence → unverified.
 

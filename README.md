@@ -2,7 +2,7 @@
 
 **Project kuliah Kewarganegaraan: portal edukasi dan verifikasi klaim tentang Pendidikan, Politik, dan Konservasi Alam.**
 
-> Status implementasi lokal: Home/form, safe URL ingestion, metadata Google Fact Check, pencarian/baca sumber Tavily, analisis Gemini server, draft di Supabase, laporan publik dan admin editorial. Mode web memerlukan flag/key server; [konfigurasi, batas dan bukti](docs/22_TAVILY_EVIDENCE.md). Semua hasil otomatis **unverified/draft**; hanya admin yang dapat menerbitkan laporan setelah review. Status terbaru ada di [TASKS.md](TASKS.md). Belum deploy cloud; key tidak disertakan.
+> Status implementasi lokal: Home/form, safe URL ingestion, Google Fact Check, Tavily, Gemini, draft Supabase dan admin editorial. Hasil check menampilkan **penilaian otomatis Valid/Hoaks/Belum Terverifikasi sesuai bukti**; laporan tetap draft privat sampai review/publikasi admin. [Aturan AI-02](docs/23_AUTOMATED_ASSESSMENT.md), [konfigurasi web](docs/22_TAVILY_EVIDENCE.md), status/bukti [TASKS.md](TASKS.md). Belum deploy cloud; key tidak disertakan.
 
 ## Mulai cepat
 1. Buka repository di IDE, gunakan Node.js yang memenuhi `package.json` dan `npm.cmd ci` untuk instalasi sesuai lockfile.
@@ -19,7 +19,7 @@ Development memakai Webpack untuk menghindari loop hot reload Turbopack yang dit
 - `docs/` = PRD, architecture, validation policy, data source, API, DB, security, testing, demo.
 - `TASKS.md` & `docs/TEAM.md` = owner, dependensi, bukti selesai.
 - `src/app` = Next.js App Router: halaman publik/admin serta route handlers.
-- `supabase/migrations/` = migrasi 0001–0007 untuk DB, RLS, editorial, shared check pipeline dan provenance/budget web; ditinjau sebelum diterapkan ke lingkungan lain.
+- `supabase/migrations/` = migrasi 0001–0008 untuk DB, RLS, editorial, shared pipeline, provenance/budget dan penilaian otomatis; ditinjau sebelum diterapkan ke lingkungan lain.
 - `tests/` = unit/adversarial/SQL dengan Node test runner; `scripts/` = acceptance Supabase/HTTP/browser dan probe provider opt-in.
 - `.vscode/` = task run dev / full checks di VS Code dan IDE kompatibel; `scripts/smoke.mjs` = smoke test terhadap server lokal.
 

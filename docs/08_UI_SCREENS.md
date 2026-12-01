@@ -1,5 +1,7 @@
 # UI/UX spec (owner: Yudha; frontend: Bg FedoIllahi)
 
+FE-03: hasil check menampilkan arahan singkat terlebih dahulu untuk pengguna awam: Jangan sebarkan dulu / Jangan sebarkan / Ada bukti yang mendukung. Badge status fakta tetap terlihat; sumber dan penjelasan dapat dibuka melalui Lihat alasan dan sumber. Ini perubahan presentasi, tidak mengubah gate AI-02/admin approval. DESIGN.md dan TASKS.md adalah acuan terkini; keterangan scaffold pada riwayat berikut sudah lewat.
+
 ## Pages
 1. `/` — hero, why fact-check, category examples, CTA Check, Report.
 2. `/check` — toggle Text/URL, category dropdown, help hints, progressive loading, clear result states.

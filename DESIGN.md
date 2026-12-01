@@ -108,6 +108,8 @@ Progress UI shows honest step states: `Memproses input`, `Mencari referensi`, `M
 
 Result: verdict icon + full text label, explanation in plain Indonesian, claim summary, evidence/source list with URL, publisher and date where known, caveats, last checked timestamp, and explicit `Menunggu tinjauan admin` if report is unpublished. `Belum dapat diverifikasi` is a first-class state. On API failure, show retry path instead of pretending result exists.
 
+Pembaruan FE-03 sesuai target pengguna awam: hasil diawali arahan praktis besar. Unverified → `Jangan sebarkan dulu`, hoax → `Jangan sebarkan`, valid → `Ada bukti yang mendukung` dengan pengingat memeriksa sumber/tanggal. Badge fakta tiga verdict tetap terlihat, disertai keterangan penilaian otomatis dan kabar yang diperiksa. Penjelasan/sumber/kutipan/batasan/status draft tersedia lewat disclosure native `Lihat alasan dan sumber`, awalnya tertutup, target sentuh minimal 48px dan focus keyboard jelas. Arahan tindakan tidak mengubah verdict, bukan status keempat, dan bukan jaminan kabar aman dibagikan. Tidak menampilkan dinding alasan teknis pada hasil pertama.
+
 ### C. Reports `/reports`
 
 Desktop: headline + explanation; compact search row; filters (status, topic, date if supported); results as dense but readable rows or table (title, status, category, published/updated date); 10–20 items per page if pagination exists. Show only published reports; do not fabricate counts. Mobile: cards with same critical metadata. Empty-results includes `Hapus filter` action; no-data includes explanation, not misleading samples.

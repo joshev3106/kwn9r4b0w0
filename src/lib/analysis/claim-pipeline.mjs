@@ -1,3 +1,5 @@
+import { assessEvidence } from "./automated-assessment.mjs";
+
 /** Mechanical context flags, never proof of semantic match/contradiction.
  * Negative wording can be relevant rebuttal; flagged candidates are not discarded.
  */
@@ -39,15 +41,28 @@ export function createClaimReviewPipeline({ extract, search, analyze, loadDocume
           if (compared.status !== "compared") return { status: compared.status, stage: "comparison", draft: null };
           const sources = result.candidates.map(source => { const comparison = compared.comparisons.find(item => item.evidenceId === source.id);
             return comparison?.provenance ? { ...source, excerpt: comparison.quote, quoteSpan: comparison.provenance.span } : source; });
+          const assessment = assessEvidence({ claim: extraction.claim.text, sources, comparison: compared });
           const relations = { supports: "mendukung klaim menurut usulan model", contradicts: "bertentangan dengan klaim menurut usulan model", unclear: "belum menunjukkan hubungan bukti yang jelas" };
-          return { status: "draft_ready", analysisAvailable: true, sources, extractedClaim: extraction.claim, evidenceComparison: compared,
+          let summary = compared.summary;
+          let reason = compared.reason;
+          if (assessment.verdict === "unverified" && compared.verdict && compared.verdict !== "unverified") {
+            summary = "Bukti dari sumber terpercaya yang ditemukan belum mencukupi untuk memverifikasi klaim ini secara otomatis.";
+            reason = (compared.reason ? compared.reason + "\n\n" : "") + "Catatan: Meskipun terdapat indikasi awal, penilaian otomatis memerlukan konfirmasi dari setidaknya dua kelompok domain sumber terpercaya yang berbeda.";
+          } else if (!summary) {
+            summary = assessment.verdict === "valid" ? "Penilaian otomatis: klaim didukung oleh bukti yang ditemukan." : assessment.verdict === "hoax" ? "Penilaian otomatis: klaim bertentangan dengan bukti yang ditemukan." : "Bukti yang tersedia belum cukup untuk menyimpulkan klaim ini.";
+          }
+          if (!reason) {
+            reason = assessment.reason + " " + compared.comparisons.map(item => `Sumber ${result.candidates.findIndex(source => source.id === item.evidenceId) + 1}: ${relations[item.relation]}.`).join(" ");
+          }
+          const limitations = compared.limitations?.length ? compared.limitations : ["Kutipan dicocokkan dengan teks yang dikembalikan penyedia, bukan jaminan kebenaran atau kecocokan konteks.",
+            "Teks sumber dibatasi 12.000 karakter; tanggal yang tidak tersedia tidak diperkirakan.",
+            ...(result.documents.length < result.candidates.length ? ["Sebagian tautan hanya menyediakan metadata; sumber tanpa isi tidak dipakai untuk pembandingan kutipan."] : [])];
+          return { status: "draft_ready", analysisAvailable: true, sources, assessment, extractedClaim: extraction.claim, evidenceComparison: compared,
             draft: { claim: extraction.claim.text, category: extraction.claim.category, verdict: "unverified", reviewStatus: "draft",
-              summary: "Pencarian web dan pembandingan isi sumber selesai. Kesimpulan masih memerlukan tinjauan admin.",
-              reason: compared.comparisons.map(item => `Sumber ${result.candidates.findIndex(source => source.id === item.evidenceId) + 1}: ${relations[item.relation]}.`).join(" ") + " Hubungan bukti serta kecocokan waktu, lokasi dan konteks belum disahkan admin.",
+              summary,
+              reason,
               evidenceIds: compared.comparisons.filter(item => item.provenance).map(item => item.evidenceId),
-              limitations: ["Kutipan dicocokkan dengan teks yang dikembalikan penyedia, bukan jaminan kebenaran atau kecocokan konteks.",
-                "Teks sumber dibatasi 12.000 karakter; tanggal yang tidak tersedia tidak diperkirakan.",
-                ...(result.documents.length < result.candidates.length ? ["Sebagian tautan hanya menyediakan metadata; sumber tanpa isi tidak dipakai untuk pembandingan kutipan."] : [])] } };
+              limitations } };
         }
       }
       let comparison = { status: "no_evidence_text", comparisons: [] };

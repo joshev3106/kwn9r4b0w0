@@ -24,6 +24,8 @@
 3. Admin actions logged (who/when/what). Non-admin cannot read drafts/write data.
 
 ## Verdict & workflow
+
+AI-02: user langsung melihat penilaian otomatis sesuai gate isi/quote/konteks (valid/hoax/unverified). Penilaian asli disimpan privat terpisah dari verdict editorial laporan. Admin menentukan hasil editorial dan persetujuan sebelum laporan masuk daftar publik. Metadata/bukti kurang/konflik tetap unverified. [Aturan dan keterbatasan](23_AUTOMATED_ASSESSMENT.md).
 - `hoax`: bukti kredibel langsung bertentangan dengan klaim yang diuji.
 - `valid`: bukti kredibel langsung mendukung klaim dalam konteks relevan.
 - `unverified`: tidak ada cukup bukti, berbeda konteks, konflik, atau sistem gagal memproses.

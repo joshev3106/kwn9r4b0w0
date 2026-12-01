@@ -2,6 +2,26 @@
 
 `NOT_RUN` bukan lulus. Bukti terbaru mencakup unit/SQL, acceptance HTTP/Auth/RLS serta Chromium/axe dan review screenshot lokal. Fixture terinjeksi tidak dianggap benchmark akurasi/relevansi provider nyata; deployment terpisah.
 
+## FE-03 — hasil singkat untuk pengguna awam
+
+Hasil check mengutamakan tindakan: unverified Jangan sebarkan dulu, hoax Jangan sebarkan, valid Ada bukti yang mendukung dengan pengingat sumber/tanggal. Badge fakta tetap terlihat. Detail alasan/sumber/kutipan/batasan/admin/draft berada dalam disclosure native yang awalnya tertutup; kontrol minimal 48px dan focus ring. Hasil baru mendapat fokus serta scroll langsung tanpa animasi. Tidak mengubah model, API, verdict gate, DB atau publikasi.
+
+Acceptance browser memakai fixture berlabel fiktif/cache DB, bukan data verifikasi nyata. Memeriksa arahan tiga label, badge tetap benar, detail tertutup saat awal, buka/tutup via Enter dan klik, kutipan terlihat setelah dibuka, axe/overflow mobile, serta fokus hasil saat respons tiba. Screenshot hasil unverified diperiksa. Belum ada studi pemahaman langsung bersama target ibu/bapak; pengujian browser bukan bukti semua orang pasti memahami copy. Status dan bukti akhir di TASKS.md.
+
+Verify akhir PASS lint/typecheck/**124 unit+SQL**/build. `test:browser` akhir PASS lengkap termasuk fokus hasil, disclosure keyboard, ketiga arahan, axe lima viewport/mobile, Auth/RLS/CRUD/publikasi/privasi/XSS; fixture/akun dibersihkan. Server dev direstart 43001, tanpa panggilan provider tambahan/migrasi/billing/reset/cloud/commit/push FE-03.
+
+## AI-02 — 31 Oktober 2026
+
+- Verify akhir PASS: lint tanpa warning, typecheck, **124/124 unit+SQL**, production build. Tambah penilaian otomatis terpisah dari editorial, coverage full/partial/none, konteks/quote/hash/span/angka/tahun/domain grouping dan conflict gate termasuk sanggahan parsial. Model verdict/confidence atau assessment caller tidak dipercaya saat persist.
+- Migrasi **0008** diterapkan ke Supabase lokal tanpa reset/cloud. SQL menguji preview/cache Valid/Hoaks dengan reports tetap unverified/draft, assessment privat, anon tidak membaca draft, kutipan/penilaian palsu ditolak. Assessment/sumber/report/audit/cache atomik dan service-only.
+- `test:browser` PASS lengkap: Auth/RLS/HTTP/smoke, lima viewport/axe, tiga label lewat cache DB fixture berlabel fiktif, quote/badge mobile, admin melihat assessment asli terpisah dari Hasil tinjauan unverified dan publish tetap perlu persetujuan. CRUD/publish/retract/arsip/restore/logout/XSS lulus, fixture/akun sementara dibersihkan. Screenshot Valid diperiksa.
+- Provider live `test:web-live -- --atomic` PASS integrasi, hasil **unverified/partial_context**, 3 isi sumber/1 quote. Ini bukti fallback, bukan keberhasilan klasifikasi klaim skor.
+- Provider live `--level2` PASS: klaim 18% mencapai Level 2 matematika PISA 2022 -> **valid/supported**, 3 quote (oecd.org, hermananis.com, lagirame.id). Editorial tetap unverified/draft, publik 404, replay cache API/browser, mobile/axe PASS.
+- Provider live `--level2-refute` PASS: hipotesis salah khusus uji 100% -> **hoax/contradicted**, 3 quote (lagirame.id dan dua halaman kompas.id), editorial tetap unverified/draft, publik 404, cache/browser/axe PASS. Bukan seed fakta dan tidak dipublikasikan. Seluruh draft/jobs/counters namespace itest_web dibersihkan.
+- Sesudah guard konflik parsial diperketat dan build final, uji di server dev pengguna berhasil HTTP 200/assessmentType automated, cache verdict/ID sama, draft publik 404. Pencarian kali ini menemukan sumber tambahan mediaindonesia.com dengan angka berbeda: hasil **unverified/conflicting_evidence**, bukan dipaksa valid mengikuti run sebelumnya. Draft nyata b66aee3f-2d12-422a-91f9-7a3a1ed7f378 sengaja tetap bagi admin. Hasil pencarian/model dapat berubah; tidak menjanjikan teks contoh selalu mendapat label sama pada pencarian baru.
+- Scan 17 aset client/159 kandidat Git dengan 5 secret terkonfigurasi: **0 kecocokan**, tidak mencetak key. Local migration 0008 ada; web probe jobs/counters 0. Server dev direstart setelah build pada 43001. Tidak billing/PAYG/cloud/deploy/commit/push baru. Batas dan rubrik lengkap: [AI-02](23_AUTOMATED_ASSESSMENT.md).
+- `npm.cmd run test:dev` akhir PASS: 0 navigasi/restart idle 12 detik, menu/navigasi/validasi interaktif, tanpa provider/DB writes.
+
 ## DATA-05 — perbaikan kegagalan input pengguna
 
 Log dev pengguna: dua POST check 503 dengan label comparison/invalid_quote; tidak mencetak input/key/respons model. Schema ID kalimat sebelumnya memakai rentang global; diperbaiki menjadi varian evidenceId + enum ID quotable sumber itu, atau hanya unclear/null bila tidak ada kalimat layak. Tambah regresi dokumen dengan navigasi pendek dan dokumen berbeda tanpa kalimat layak; semua guard literal/hash/span lama tetap berlaku.

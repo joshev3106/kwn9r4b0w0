@@ -1,5 +1,9 @@
 # Database + RLS design
 
+## Pembaruan AI-02
+
+Migrasi lokal 0008 menambah report_private.automated_assessment (JSONB policy/verdict/reason/reasonCode/evidenceIds). complete_check memvalidasi assessment/citation minimum dan menyimpan otomatis bersama draft, sumber, audit dan cache. Preview verdict dapat valid/hoax/unverified; reports.verdict tetap editorial unverified/draft. RLS/admin approval/published-only tetap berlaku, tanpa reset data atau perubahan cloud. [AI-02](23_AUTOMATED_ASSESSMENT.md).
+
 ## Pembaruan DATA-04 — 31 Oktober 2026
 
 Migrasi 0006/0007 lokal menambah hash/span/kutipan web, constraint provider/evidence kind, preview cache dan reserve_web_search service-only dengan token lease. Cadangan 2 kredit/check, maksimum 20/hari/namespace; paling banyak 10 check web baru. Implementasi atomik lama complete_check dipindah private, tidak dapat dipanggil app roles, lalu dibungkus RPC service-only yang menambah preview sumber. RLS/editorial approval/audit tetap berlaku; tidak reset akun/data atau memigrasikan cloud. Skema dan uji: [DATA-04](22_TAVILY_EVIDENCE.md), [test plan](09_TEST_PLAN.md).

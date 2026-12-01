@@ -90,9 +90,10 @@ export function createCheckService({ client, review, retrieveArticle, secret, mo
       if (truncated) limitations.push("Teks artikel dipotong sesuai batas ukuran; bagian setelah batas belum dianalisis.");
       const { data, error } = await client.rpc("complete_check", { p_scope: scope, p_key: hashes.key, p_token: reservation.token,
         p_document: { ...document, adminNotes: limitations.join("\n"), limitations }, p_input_type: input.inputType, p_url: submittedUrl, p_analysis: result.analysisAvailable === true });
-      if (error || data?.mode !== "analysis" || data.verdict !== "unverified" || data.reviewStatus !== "draft") throw new CheckError("service_unavailable");
+      if (error || data?.mode !== "analysis" || data.verdict !== document.assessment.verdict || data.reviewStatus !== "draft") throw new CheckError("service_unavailable");
       return { ...data, cached: false };
     } catch (error) {
+      console.warn("cekfakta_check_service_error:", error instanceof Error ? error.message : error);
       // Release only this lease. A delayed request cannot cancel a newer worker.
       try { await client.rpc("fail_check", { p_scope: scope, p_key: hashes.key, p_token: reservation.token }); } catch { /* Bounded lease expires if DB unavailable. */ }
       if (error instanceof CheckError) throw error;

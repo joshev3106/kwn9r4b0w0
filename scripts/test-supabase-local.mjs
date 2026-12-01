@@ -251,7 +251,7 @@ try {
     step = "INT-01 service-only RPC, concurrent lease and cached HTTP result without providers";
     assert.ok(process.env.CHECK_HASH_SECRET && process.env.GEMINI_MODEL);
     const submitted = { inputType: "text", input: `${prefix} Klaim fiktif untuk uji kontrak pemeriksaan publik.`, category: "education" };
-    const hashes = checkHashes(submitted, "fixture-subject", process.env.CHECK_HASH_SECRET, process.env.GEMINI_MODEL, new Date(), process.env.WEB_SEARCH_ENABLED === "true" ? "check-v2-tavily" : "check-v1");
+    const hashes = checkHashes(submitted, "fixture-subject", process.env.CHECK_HASH_SECRET, process.env.GEMINI_MODEL, new Date(), process.env.WEB_SEARCH_ENABLED === "true" ? "check-v3-assessment-web" : "check-v3-assessment-metadata");
     const args = { p_scope: checkScope, p_key: hashes.key, p_subject: hashes.subject, p_url: false };
     assert.ok((await guest.rpc("reserve_check", args)).error);
     assert.ok((await memberDb.rpc("reserve_check", args)).error);
