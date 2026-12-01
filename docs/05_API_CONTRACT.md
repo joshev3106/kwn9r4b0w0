@@ -2,6 +2,13 @@
 
 ## Pemeriksaan terintegrasi — INT-01
 
+**Pembaruan AI-04 (Full Wrapper Tavily-Only & Ketahanan Error):**
+- Pencarian bukti di `POST /api/check` dan `POST /api/admin/reports/analyze` kini **full Tavily** (`PUBLIC_CHECK_ENABLED`, `GEMINI_ANALYSIS_ENABLED`, `WEB_SEARCH_ENABLED`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `TAVILY_API_KEY`). Google Fact Check API tidak lagi dipanggil dalam alur cek publik maupun analisis admin; cache key memakai policy `check-v4-tavily-wrapper`.
+- Input berbullet/bernomor dinormalisasi (`normalizeClaimText`), dan teks `<= 1000` karakter yang kutipan ekstraksinya meleset memakai fallback teks utuh (`wholeTextFallback`) agar tidak langsung gagal 503 (`invalid_quote`).
+- `no_candidates` atau hasil Tavily yang hanya mengembalikan metadata (tanpa isi teks) mengembalikan HTTP 200 dengan draft `verdict: "unverified"`, `reviewStatus: "draft"`, dan `analysisAvailable: false` (bukan 503).
+- Penilaian otomatis `valid` atau `hoax` hanya diizinkan bila terdapat kutipan terverifikasi dari `>= 2` kelompok domain **tepercaya** (`src/lib/evidence/trusted-domains.mjs`) yang searah dan tanpa konflik antar sumber tepercaya; selain itu hasil otomatis jatuh ke `unverified`.
+- Perilaku error terbaru: kegagalan provider/budget Tavily → `503` `web_search_unavailable`; kegagalan model comparator setelah retry 1x (timeout, 429/5xx berulang, atau JSON rusak) → `503` `analysis_unavailable` (lease dilepas, tidak mengarang hasil); kutipan rusak pada sebagian dokumen diturunkan per item menjadi `unclear` tanpa membatalkan seluruh analisis.
+
 **Pembaruan AI-02:** POST check mengembalikan `verdict` penilaian otomatis valid/hoax/unverified, `assessmentType: automated`, tetap `reviewStatus: draft`. Valid/hoax hanya dari isi/quote/konteks yang memenuhi gate, bukan metadata atau confidence. `reports.verdict` editorial tetap unverified sampai keputusan admin, dan seluruh reports publik tetap published-only. Penilaian asli disimpan di report_private.automated_assessment, terbaca hanya oleh admin. Cache v3 memisahkan hasil lama; budget/rate tetap. Kontrak/rubrik: [AI-02](23_AUTOMATED_ASSESSMENT.md). Pernyataan seluruh hasil otomatis unverified pada riwayat INT-01 di bawah adalah perilaku sebelum AI-02.
 - `GET /api/health` → `200 {"ok":true,"service":"cekfakta","mode":"integrated"}` (liveness, bukan jaminan kesiapan provider).
 - `POST /api/check` memakai provider server, shared DB rate/budget/lease/cache, ekstraksi teks/URL aman dan penyimpanan draft/provenance atomik. Hasil otomatis selalu unverified/draft. Konfigurasi/provider yang tidak siap -> 503, bukan hasil contoh atau validation-only.
@@ -63,7 +70,7 @@ DATA-04: sources check menambahkan kind (claim_review_metadata/web_source_conten
 
 Login membatasi body 4 KB dan pembacaan 5 detik (408 `request_timeout`); UTF-8 rusak ditolak 400. MIME harus tepat `application/json` (parameter charset diperbolehkan), bukan awalan seperti `application/jsonp`. Pembatas percobaan password memakai Supabase Auth; analisis admin memakai budget/rate DB yang sama dengan check publik.
 
-`invalid_input` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404), `rate_limited` (429), `fetch_blocked` (422), `evidence_unavailable` (returned as unverified), `service_unavailable` (503).
+`invalid_input` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404), `rate_limited` (429), `fetch_blocked` (422), `no_factual_claim` (422), `web_search_unavailable` (503), `analysis_unavailable` (503), `service_unavailable` (503). Catatan historis sebelum AI-04 sempat mengembalikan `evidence_unavailable` untuk kegagalan pencarian.
 
 ## Input policy
 - JSON only; text length 20–5000 characters; URL max 2000 and HTTPS preferred; category one of `education`, `politics`, `conservation`.

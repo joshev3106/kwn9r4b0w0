@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { sourcePayload } from "../evidence/source-repository.mjs";
+import { isTrustedUrl } from "../evidence/trusted-domains.mjs";
 
 export const ASSESSMENT_POLICY = "evidence-v1";
 const reasons = {
@@ -25,26 +26,34 @@ export function assessEvidence({ claim, sources = [], comparison } = {}) {
   try { sourcePayload(sources); } catch { return outcome("unverified", "partial_context"); }
 
   if (comparison.verdict && ["valid", "hoax", "unverified"].includes(comparison.verdict)) {
+    if (comparison.verdict === "unverified") {
+      const code = comparison.reasonCode && Object.hasOwn(reasons, comparison.reasonCode) ? comparison.reasonCode : "partial_context";
+      return outcome("unverified", code, []);
+    }
     const seen = new Set();
     const eligible = [];
+    const opposite = [];
     const targetRelation = comparison.verdict === "valid" ? "supports" : "contradicts";
     for (const item of comparison.comparisons) {
       const source = sources.find(s => s.id === item.evidenceId);
       if (!source || seen.has(item.evidenceId)) continue;
       seen.add(item.evidenceId);
-      if (item.relation !== targetRelation || !["full", "partial"].includes(item.coverage)) continue;
+      if (!isTrustedUrl(source.url)) continue;
+      if (!["supports", "contradicts"].includes(item.relation) || !["full", "partial"].includes(item.coverage)) continue;
       if (source.evidenceKind !== "web_source_content" || !source.documentText || !item.quote || !item.provenance) continue;
       const { start, end } = item.provenance.span || {};
       if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > source.documentText.length) continue;
       if (item.quote !== source.documentText.slice(start, end)) continue;
       if (item.provenance.documentHash !== hash(source.documentText)) continue;
-      eligible.push({ id: source.id, relation: item.relation, group: group(source.url) });
+      if (source.excerpt !== item.quote || source.quoteSpan?.start !== start || source.quoteSpan?.end !== end) continue;
+      const entry = { id: source.id, relation: item.relation, group: group(source.url) };
+      if (item.relation === targetRelation) eligible.push(entry);
+      else opposite.push(entry);
+    }
+    if (eligible.length > 0 && opposite.length > 0) {
+      return outcome("unverified", "conflicting_evidence", [...eligible, ...opposite].map(item => item.id));
     }
     const distinctGroups = new Set(eligible.map(item => item.group));
-    if (comparison.verdict === "unverified") {
-      const code = comparison.reasonCode && Object.hasOwn(reasons, comparison.reasonCode) ? comparison.reasonCode : "partial_context";
-      return outcome("unverified", code, []);
-    }
     if (distinctGroups.size >= 2) {
       const code = comparison.verdict === "valid" ? "supported" : "contradicted";
       const reasonText = (comparison.reason || reasons[code]).slice(0, 990);
@@ -56,10 +65,13 @@ export function assessEvidence({ claim, sources = [], comparison } = {}) {
   const seen = new Set();
   const eligible = [];
   const relevant = [];
+  let hasTrusted = false;
   for (const item of comparison.comparisons) {
     const source = sources.find(source => source.id === item.evidenceId);
     if (!source || seen.has(item.evidenceId)) return outcome("unverified", "partial_context");
     seen.add(item.evidenceId);
+    if (!isTrustedUrl(source.url)) continue;
+    hasTrusted = true;
     if (!["supports", "contradicts"].includes(item.relation) || !["full", "partial"].includes(item.coverage)
       || !item.context
       || source.evidenceKind !== "web_source_content" || !source.documentText || !item.quote || !item.provenance) continue;
@@ -78,7 +90,7 @@ export function assessEvidence({ claim, sources = [], comparison } = {}) {
   }
   const supporting = eligible.filter(item => item.relation === "supports");
   if (new Set(relevant.map(item => item.relation)).size > 1) return outcome("unverified", "conflicting_evidence", relevant.map(item => item.id));
-  if (!eligible.length) return outcome("unverified", "partial_context");
+  if (!eligible.length) return outcome("unverified", hasTrusted ? "partial_context" : "insufficient_sources");
   if (new Set(eligible.map(item => item.group)).size < 2) return outcome("unverified", "insufficient_sources", eligible.map(item => item.id));
   return outcome(supporting.length ? "valid" : "hoax", supporting.length ? "supported" : "contradicted", eligible.map(item => item.id));
 }

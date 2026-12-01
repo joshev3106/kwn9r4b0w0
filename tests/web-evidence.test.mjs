@@ -32,12 +32,17 @@ test("missing provider content uses injected safe fetch, never follows private m
 
 test("web provider uses fixed endpoint/basic one-credit options and content, not snippets", async () => {
   let calls = 0;
+  const trustedPayload = { results: [
+    { url: "https://kompas.com/fictional-1", title: "Fixture tepercaya 1", raw_content: quote, published_date: null },
+    { url: "https://tempo.co/fictional-2", title: "Fixture tepercaya 2", raw_content: quote, published_date: null },
+  ] };
   const search = createTavilySearch(options(async (url, init) => {
     calls++; assert.equal(url, "https://api.tavily.com/search"); assert.equal(init.redirect, "error");
     assert.equal(init.headers.Authorization, "Bearer FAKE_TAVILY_KEY");
     const body = JSON.parse(init.body); assert.equal(body.query, claim); assert.equal(body.search_depth, "basic");
-    assert.equal(body.auto_parameters, false); assert.equal(body.include_answer, false); assert.equal(body.include_raw_content, "text"); assert.equal(body.max_results, 3);
-    return Response.json(payload());
+    assert.equal(body.auto_parameters, false); assert.equal(body.include_answer, false); assert.equal(body.include_raw_content, "text");
+    assert.equal(body.max_results, 5); assert.equal(Array.isArray(body.include_domains), true);
+    return Response.json(trustedPayload);
   }));
   const result = await search(claim); assert.equal(calls, 1); assert.equal(result.status, "available");
   assert.equal(result.documents[0].text, quote); assert.equal(result.candidates[0].contextVerified, false);
@@ -55,7 +60,7 @@ test("optional extraction is one fixed-endpoint basic batch; only requested publ
     return Response.json({ results: [{ url: "https://example.org/fictional", raw_content: quote }, { url: "http://127.0.0.1/", raw_content: "Unrequested data." }] });
   }), extractMissing: true });
   const result = await search(claim); assert.equal(result.documents.length, 1); assert.equal(result.documents[0].text, quote);
-  assert.deepEqual(calls, ["https://api.tavily.com/search", "https://api.tavily.com/extract"]);
+  assert.deepEqual(calls, ["https://api.tavily.com/search", "https://api.tavily.com/search", "https://api.tavily.com/extract"]);
 });
 
 test("web provenance rejects private URLs, tampered content/hash/quote and keeps dates unknown", () => {
@@ -104,8 +109,12 @@ test("fallback requires reservation, compares full content and preserves negatio
   assert.equal(result.draft.verdict, "unverified"); assert.equal(result.draft.reviewStatus, "draft"); assert.equal(analysisCalls, 0);
   const doc = buildAnalysisDocument(result); assert.equal(doc.candidates[0].excerpt, quote); assert.equal(doc.candidates[0].quote_start, 0);
   assert.match(result.draft.reason, /bertentangan/); assert.equal(webCalls, 1);
-  const failed = await make(async () => ({ status: "unavailable", candidates: [] }))({}, { reserveWebSearch: async () => true });
-  assert.equal(failed.status, "evidence_unavailable"); assert.equal(webCalls, 1);
+  const failedWeb = createClaimReviewPipeline({
+    extract: async () => ({ status: "extracted", claim: { text: claim, category: "education" } }),
+    webSearch: async () => ({ status: "unavailable", candidates: [], documents: [] }),
+  });
+  const failed = await failedWeb({}, { reserveWebSearch: async () => true });
+  assert.equal(failed.status, "web_search_unavailable"); assert.equal(failed.stage, "retrieval"); assert.equal(failed.draft, null);
 });
 
 test("new retrieval policy invalidates old cache without resetting budget or identity", async () => {
@@ -119,4 +128,85 @@ test("new retrieval policy invalidates old cache without resetting budget or ide
   } }, review: async (_, context) => { assert.equal(await context.reserveWebSearch(), true); return { status: "web_search_unavailable" }; } });
   await assert.rejects(check(input, "client"), error => error.code === "web_search_unavailable");
   assert.deepEqual(calls, ["reserve_check", "reserve_web_search", "fail_check"]);
+});
+
+test("Tavily runs second call only when trusted results with content < 2, sorts trusted first, and caps at 5", async () => {
+  const bodies = [];
+  const search = createTavilySearch(options(async (_url, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    if (bodies.length === 1) {
+      return Response.json({ results: [
+        { url: "https://kompas.com/a", title: "Trusted A", raw_content: quote, published_date: null },
+        { url: "https://tempo.co/no-text", title: "Trusted Tanpa Isi", raw_content: null, published_date: null },
+      ] });
+    }
+    return Response.json({ results: [
+      { url: "https://example.org/b1", title: "Untrusted 1", raw_content: quote, published_date: null },
+      { url: "https://tempo.co/no-text", title: "Trusted Tanpa Isi", raw_content: quote, published_date: null },
+      { url: "https://example.org/b2", title: "Untrusted 2", raw_content: quote, published_date: null },
+      { url: "https://example.org/b3", title: "Untrusted 3", raw_content: quote, published_date: null },
+      { url: "https://detik.com/c", title: "Trusted C", raw_content: quote, published_date: null },
+    ] });
+  }));
+  const res = await search(claim);
+  assert.equal(bodies.length, 2);
+  assert.equal(Array.isArray(bodies[0].include_domains), true);
+  assert.equal("include_domains" in bodies[1], false);
+  assert.equal(res.candidates.length, 5);
+  assert.deepEqual(res.candidates.slice(0, 3).map(c => c.publisher), ["kompas.com", "tempo.co", "detik.com"]);
+  assert.equal(res.candidates[1].documentText, quote);
+});
+
+test("Tavily-only pipeline without search handles success, web_search_unavailable, no_candidates, and metadata-only", async () => {
+  const source = normalizeWebResults({ results: [{ url: "https://kompas.com/fictional", title: "Kompas Fixture", raw_content: quote, published_date: null }] }, claim, timestamp)[0];
+  const compare = createEvidenceComparator({ enabled: true, apiKey: "FAKE", model: "fixture", generate: async () => ({ text: JSON.stringify({
+    comparisons: [{ evidenceId: source.id, relation: "contradicts", coverage: "full", quoteSentenceId: 0, context: { actor: "matches", time: "matches", location: "matches", event: "matches" } }],
+    reason: "Sumber resmi menyatakan sebaliknya.", summary: "Klaim dibantah sumber resmi.", verdict: "hoax", limitations: [],
+  }) }) });
+  const extract = async () => ({ status: "extracted", claim: { text: claim, category: "education" } });
+
+  const ok = await createClaimReviewPipeline({ extract, compare, webSearch: async () => ({ status: "available", candidates: [source], documents: [{ evidenceId: source.id, sourceUrl: source.url, text: quote, retrievedAt: timestamp }] }) })({}, { reserveWebSearch: async () => true });
+  assert.equal(ok.status, "draft_ready"); assert.equal(ok.analysisAvailable, true); assert.equal(ok.draft.verdict, "unverified"); assert.equal(ok.draft.reviewStatus, "draft");
+
+  const failWeb = await createClaimReviewPipeline({ extract, compare, webSearch: async () => ({ status: "rate_limited", candidates: [], documents: [] }) })({}, { reserveWebSearch: async () => true });
+  assert.equal(failWeb.status, "web_search_unavailable"); assert.equal(failWeb.stage, "retrieval"); assert.equal(failWeb.draft, null);
+
+  const noCand = await createClaimReviewPipeline({ extract, compare, webSearch: async () => ({ status: "no_candidates", candidates: [], documents: [] }) })({}, { reserveWebSearch: async () => true });
+  assert.equal(noCand.status, "no_evidence"); assert.equal(noCand.analysisAvailable, false); assert.equal(noCand.draft.verdict, "unverified"); assert.equal(noCand.draft.reviewStatus, "draft");
+
+  const meta = normalizeWebResults({ results: [{ url: "https://kompas.com/meta", title: "Kompas Meta", raw_content: null, published_date: null }] }, claim, timestamp)[0];
+  const metaOnly = await createClaimReviewPipeline({ extract, compare, webSearch: async () => ({ status: "available", candidates: [meta], documents: [] }) })({}, { reserveWebSearch: async () => true });
+  assert.equal(metaOnly.status, "draft_ready"); assert.equal(metaOnly.analysisAvailable, false); assert.equal(metaOnly.draft.verdict, "unverified");
+});
+
+test("pipeline and check service enforce DB bounds on summary, reason, and limitations", async () => {
+  const source = normalizeWebResults({ results: [{ url: "https://kompas.com/bounds", title: "Kompas Bounds", raw_content: quote, published_date: null }] }, claim, timestamp)[0];
+  const pipeline = createClaimReviewPipeline({
+    extract: async () => ({ status: "extracted", claim: { text: claim, category: "education", wholeTextFallback: true } }),
+    webSearch: async () => ({ status: "available", candidates: [source], documents: [{ evidenceId: source.id, sourceUrl: source.url, text: quote, retrievedAt: timestamp }] }),
+    compare: async () => ({
+      status: "compared", verdict: "unverified", summary: "   ", reason: "x".repeat(9000),
+      limitations: ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"],
+      comparisons: [{ evidenceId: source.id, relation: "supports", coverage: "full", quote, context: { actor: "matches", time: "matches", location: "matches", event: "matches" }, provenance: { span: { start: 0, end: quote.length }, documentHash: source.contentHash } }],
+    }),
+  });
+  const res = await pipeline({}, { reserveWebSearch: async () => true });
+  assert.ok(res.draft.summary.length >= 1 && res.draft.summary.length <= 3000);
+  assert.ok(res.draft.reason.length <= 8000);
+  assert.ok(res.draft.limitations.length <= 7);
+
+  let savedLimitations = null;
+  const check = createCheckService({
+    enabled: true, urlEnabled: true, secret: "a".repeat(64), model: "model",
+    retrieveArticle: async url => ({ text: claim, sourceUrl: url, truncated: true }),
+    client: { rpc: async (name, args) => {
+      if (name === "reserve_check") return { data: { status: "reserved", token: "lease" } };
+      if (name === "complete_check") { savedLimitations = args.p_document.limitations; return { data: { mode: "analysis", id: "00000000-0000-0000-0000-000000000099", claim, category: "education", verdict: "unverified", reviewStatus: "draft", analysisAvailable: false, summary: "Ok.", reason: "Ok.", limitations: savedLimitations.slice(0, 8), sources: [], notice: "Draft" } }; }
+      return {};
+    } },
+    review: async () => ({ status: "no_evidence", analysisAvailable: false, sources: [], draft: { claim, category: "education", verdict: "unverified", reviewStatus: "draft", summary: "Ok.", reason: "Ok.", limitations: Array.from({ length: 8 }, (_, i) => `L${i}`), evidenceIds: [] } }),
+  });
+  await check({ inputType: "url", input: "https://example.org/artikel", category: "education" }, "client");
+  assert.equal(savedLimitations.length, 8);
 });

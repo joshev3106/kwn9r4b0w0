@@ -1,6 +1,7 @@
 import { AnalysisError, modelErrorStatus } from "./evidence-analysis.mjs";
 import { validateExtractedClaim } from "./claim-extraction.mjs";
 import { sourcePayload } from "../evidence/source-repository.mjs";
+import { isTrustedUrl } from "../evidence/trusted-domains.mjs";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value, fields) => object(value) && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
@@ -27,11 +28,17 @@ Dalam memeriksa klaim dan menetapkan penilaian (verdict), Anda WAJIB mempriorita
    - "valid": Klaim TERBUKTI BENAR dan didukung secara kuat oleh bukti dari sumber terpercaya yang sesuai konteks.
    - "hoax": Klaim TERBUKTI SALAH, MENYESATKAN, MANIPULATIF, atau merupakan hoaks yang dibantah oleh sumber terpercaya.
    - "unverified": Bukti dari sumber terpercaya belum cukup, informasi masih berkembang/belum ada konfirmasi resmi, sumber tidak kredibel, atau terjadi pertentangan bukti antar sumber terpercaya. JANGAN ragu memilih unverified bila bukti tidak meyakinkan.
-5. Kualitas Bahasa & Penjelasan (Hindari Kalimat Robotik/Manual):
-   - summary: Ringkasan hasil pemeriksaan yang padat, lugas, dan informatif untuk masyarakat (1-2 kalimat).
-   - reason: Uraian komprehensif, logis, dan mengalir secara alami dalam Bahasa Indonesia yang baik. Jelaskan fakta sebenarnya dari sumber terpercaya, bandingkan dengan klaim yang beredar, dan uraikan konteksnya secara utuh.
-   - limitations: Catatan batasan atau catatan penting terkait hasil penelusuran fakta ini.
+5. Urutan kerja (ikuti urutan field JSON):
    - comparisons: Untuk SETIAP dokumen dalam documents, kembalikan tepat satu comparison dengan evidenceId dari id dokumen asli, relation (supports/contradicts/unclear), coverage (full/partial/none), quoteSentenceId (pilih dari id kalimat dokumen itu yang quotable true dan paling relevan sebagai bukti, atau null jika unclear), dan context matches/differs/unknown.
+   - reason: Setelah membandingkan semua dokumen, tulis uraian komprehensif, logis, dan mengalir secara alami dalam Bahasa Indonesia yang baik. Jelaskan fakta dari sumber terpercaya, bandingkan dengan klaim yang beredar, dan uraikan konteksnya secara utuh. Sebut sumber dengan nama penerbitnya (publisher), bukan dengan URL.
+   - summary: Ringkasan hasil pemeriksaan yang padat, lugas, dan informatif untuk masyarakat (1-2 kalimat).
+   - verdict: Putuskan TERAKHIR, konsisten dengan comparisons dan reason.
+   - limitations: Catatan batasan penting terkait hasil penelusuran ini (maksimal 6 butir singkat).
+6. Batas Pengetahuan dan Waktu:
+   - Gunakan HANYA isi documents sebagai dasar fakta. Jangan menambah fakta, angka, kutipan, nama, atau tanggal dari pengetahuan internal Anda.
+   - Field today adalah tanggal hari ini menurut server. Peristiwa yang terjadi setelah batas pengetahuan Anda BUKAN alasan menyebut klaim hoaks; nilai hanya dari documents.
+   - Field trustedSource pada dokumen menandai domain dalam daftar sumber terpercaya server. Dokumen dengan trustedSource false hanya boleh menjadi konteks tambahan, BUKAN dasar valid/hoax.
+   - Jika semua dokumen relevan berstatus trustedSource false, atau tidak ada dokumen yang membahas klaim yang sama (pelaku, waktu, lokasi, peristiwa), verdict "unverified".
 
 Keluaran JSON sesuai schema, tanpa field tambahan.`;
 
@@ -46,8 +53,8 @@ export function prepareComparison(input) {
     if (!source || ids.has(document.evidenceId) || document.sourceUrl !== source.source_url || typeof document.text !== "string" || document.text.trim().length < 20 || document.text.length > 12000
       || typeof document.retrievedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(document.retrievedAt) || !Number.isFinite(Date.parse(document.retrievedAt))) throw new AnalysisError("invalid_evidence");
     ids.add(document.evidenceId);
-    return { id: document.evidenceId, text: document.text, publisher: source.publisher,
-      claimDate: source.claim_date, reviewDate: source.review_date, retrievedAt: document.retrievedAt };
+    return { id: document.evidenceId, text: document.text, publisher: source.publisher, trustedSource: isTrustedUrl(source.source_url),
+      claimDate: source.claim_date, reviewDate: source.review_date, publishedAt: source.source_published_at ?? null, retrievedAt: document.retrievedAt };
   });
   return { claim: input.claim, category: input.category, documents };
 }
@@ -59,26 +66,35 @@ export function validateComparisons(raw, prepared) {
   try { result = JSON.parse(raw); } catch { throw new AnalysisError("comparison_invalid_json"); }
   const allowed = ["comparisons", "verdict", "summary", "reason", "limitations"];
   if (!object(result) || !Array.isArray(result.comparisons) || !Object.keys(result).every(k => allowed.includes(k))) throw new AnalysisError("invalid_comparison");
-  if (result.comparisons.length !== prepared.documents.length) throw new AnalysisError("comparison_source_count");
+  if (!result.comparisons.length || result.comparisons.length > prepared.documents.length) throw new AnalysisError("comparison_source_count");
   if (result.verdict !== undefined && !["valid", "hoax", "unverified"].includes(result.verdict)) throw new AnalysisError("invalid_comparison");
-  if (result.summary !== undefined && (typeof result.summary !== "string" || result.summary.length > 3000)) throw new AnalysisError("invalid_comparison");
-  if (result.reason !== undefined && (typeof result.reason !== "string" || result.reason.length > 8000)) throw new AnalysisError("invalid_comparison");
-  if (result.limitations !== undefined && (!Array.isArray(result.limitations) || result.limitations.some(item => typeof item !== "string" || item.length > 500))) throw new AnalysisError("invalid_comparison");
+  // Narrative fields are bounded, not fatal: overlong text is trimmed to persistence limits.
+  if (result.summary !== undefined && typeof result.summary !== "string") throw new AnalysisError("invalid_comparison");
+  if (result.reason !== undefined && typeof result.reason !== "string") throw new AnalysisError("invalid_comparison");
+  if (result.limitations !== undefined && !Array.isArray(result.limitations)) throw new AnalysisError("invalid_comparison");
+  if (typeof result.summary === "string") result.summary = result.summary.trim().slice(0, 3000);
+  if (typeof result.reason === "string") result.reason = result.reason.trim().slice(0, 7900);
+  if (Array.isArray(result.limitations)) result.limitations = result.limitations.filter(item => typeof item === "string" && item.trim()).map(item => item.trim().slice(0, 500)).slice(0, 6);
   const seen = new Set();
+  // A per-source quote that cannot be verified is downgraded to "unclear" with no
+  // quote instead of discarding every comparison. It can never support a verdict.
+  const unclear = item => ({ ...item, relation: "unclear", coverage: "none", quote: null, provenance: null });
   const comparisons = result.comparisons.map(item => {
     if (!keys(item, ["evidenceId", "relation", "coverage", "quote", "context"]) || !["supports", "contradicts", "unclear"].includes(item.relation) || !["full", "partial", "none"].includes(item.coverage) || !keys(item.context, CONTEXT)
       || CONTEXT.some(key => !["matches", "differs", "unknown"].includes(item.context[key]))) throw new AnalysisError("invalid_comparison");
     const document = prepared.documents.find(doc => doc.id === item.evidenceId);
     if (!document || seen.has(item.evidenceId)) throw new AnalysisError("invalid_citations");
     seen.add(item.evidenceId);
-    let provenance = null;
-    if (item.quote !== null) {
+    if (item.quote === null) return item.relation === "unclear" ? { ...item, provenance: null, contextVerified: false, requiresAdminReview: true } : { ...unclear(item), contextVerified: false, requiresAdminReview: true };
+    try {
       // Reuse exact, unambiguous whole-sentence provenance validation.
       const verified = validateExtractedClaim(JSON.stringify({ outcome: "extracted", claims: [{ quote: item.quote, subject: null, time: null, location: null }] }), document.text, prepared.category).claim;
-      provenance = { span: verified.span, documentHash: verified.documentHash };
-    } else if (item.relation !== "unclear") throw new AnalysisError("invalid_comparison");
-    return { ...item, provenance, contextVerified: false, requiresAdminReview: true };
+      return { ...item, provenance: { span: verified.span, documentHash: verified.documentHash }, contextVerified: false, requiresAdminReview: true };
+    } catch { return { ...unclear(item), contextVerified: false, requiresAdminReview: true }; }
   });
+  // Documents the model skipped are recorded as unclear (no quote, never evidence).
+  for (const document of prepared.documents) if (!seen.has(document.id)) comparisons.push({ evidenceId: document.id, relation: "unclear", coverage: "none", quote: null,
+    context: { actor: "unknown", time: "unknown", location: "unknown", event: "unknown" }, provenance: null, contextVerified: false, requiresAdminReview: true });
   if (result.verdict) comparisons.verdict = result.verdict;
   if (result.summary) comparisons.summary = result.summary;
   if (result.reason) comparisons.reason = result.reason;
@@ -101,14 +117,15 @@ function resolveSentenceSelections(raw, documents) {
   try { value = JSON.parse(raw); } catch { throw new AnalysisError("comparison_invalid_json"); }
   const allowed = ["comparisons", "verdict", "summary", "reason", "limitations"];
   if (!object(value) || !Array.isArray(value.comparisons) || !Object.keys(value).every(k => allowed.includes(k))) throw new AnalysisError("invalid_comparison");
-  if (value.comparisons.length !== documents.length) throw new AnalysisError("comparison_source_count");
+  if (!value.comparisons.length || value.comparisons.length > documents.length) throw new AnalysisError("comparison_source_count");
   const comparisons = value.comparisons.map(item => {
     if (!keys(item, ["evidenceId", "relation", "coverage", "quoteSentenceId", "context"])) throw new AnalysisError("invalid_comparison");
     const document = documents.find(document => document.id === item.evidenceId);
     if (!document) throw new AnalysisError("invalid_citations");
     const selected = document.sentences.find(sentence => sentence.id === item.quoteSentenceId);
-    if (item.quoteSentenceId !== null && (!Number.isInteger(item.quoteSentenceId) || !selected?.quotable)) throw new AnalysisError("invalid_quote");
     const { quoteSentenceId, ...comparison } = item;
+    // Invalid / non-quotable sentence selection: keep the source as unclear instead of failing all sources.
+    if (quoteSentenceId !== null && (!Number.isInteger(quoteSentenceId) || !selected?.quotable)) return { ...comparison, relation: "unclear", coverage: "none", quote: null };
     return { ...comparison, quote: quoteSentenceId === null ? null : selected.text };
   });
   return JSON.stringify({ ...value, comparisons });
@@ -117,8 +134,8 @@ function resolveSentenceSelections(raw, documents) {
 /** Server-supplied full text only. Model context labels never authorize factual verdicts.
  * @param {{enabled?: boolean, apiKey?: string, model?: string, timeoutMs?: number, generate?: (request: object) => Promise<{text?: string}>}} [options]
  */
-export function createEvidenceComparator({ enabled = false, apiKey, model, timeoutMs = 15000, generate } = {}) {
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 15000) throw new AnalysisError("invalid_config");
+export function createEvidenceComparator({ enabled = false, apiKey, model, timeoutMs = 15000, generate, now = () => new Date() } = {}) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 45000) throw new AnalysisError("invalid_config");
   return async function compare(input) {
     const fail = status => ({ status, comparisons: [] });
     let prepared;
@@ -126,9 +143,16 @@ export function createEvidenceComparator({ enabled = false, apiKey, model, timeo
     if (!enabled) return fail("disabled");
     if (!prepared.documents.length) return fail("no_evidence_text");
     if (!apiKey || !model || !/^[a-zA-Z0-9._-]{1,100}$/.test(model) || !generate) return fail("not_configured");
-    const documents = sentenceDocuments(prepared);
-    const contents = JSON.stringify({ ...prepared, documents });
-    if (Buffer.byteLength(contents) > 48000) return fail("input_too_large");
+    // Fit the input budget: keep trusted-domain documents first, drop the rest instead of failing.
+    const ordered = [...prepared.documents].sort((a, b) => Number(b.trustedSource) - Number(a.trustedSource));
+    let documents; let contents;
+    for (let count = ordered.length; count >= 1; count--) {
+      prepared = { ...prepared, documents: ordered.slice(0, count) };
+      documents = sentenceDocuments(prepared);
+      contents = JSON.stringify({ today: now().toISOString().slice(0, 10), ...prepared, documents });
+      if (Buffer.byteLength(contents) <= 80000) break;
+    }
+    if (Buffer.byteLength(contents) > 80000) return fail("input_too_large");
     const label = { type: "string", enum: ["matches", "differs", "unknown"] };
     const sourceSchemas = documents.map(document => {
       const sentenceIds = document.sentences.filter(sentence => sentence.quotable).map(sentence => sentence.id);
@@ -140,19 +164,20 @@ export function createEvidenceComparator({ enabled = false, apiKey, model, timeo
         context: { type: "object", additionalProperties: false, required: CONTEXT, properties: Object.fromEntries(CONTEXT.map(key => [key, label])) },
       } };
     });
-    const schema = { type: "object", additionalProperties: false, required: ["comparisons", "verdict", "summary", "reason", "limitations"], properties: {
-      verdict: { type: "string", enum: ["valid", "hoax", "unverified"] },
-      summary: { type: "string" },
-      reason: { type: "string" },
-      limitations: { type: "array", maxItems: 8, items: { type: "string" } },
+    const schema = { type: "object", additionalProperties: false, required: ["comparisons", "reason", "summary", "verdict", "limitations"], properties: {
+      // Order matters: compare each source first, then reason, then decide the verdict.
       comparisons: { type: "array", minItems: prepared.documents.length, maxItems: prepared.documents.length,
         items: sourceSchemas.length === 1 ? sourceSchemas[0] : { anyOf: sourceSchemas } },
+      reason: { type: "string" },
+      summary: { type: "string" },
+      verdict: { type: "string", enum: ["valid", "hoax", "unverified"] },
+      limitations: { type: "array", maxItems: 6, items: { type: "string" } },
     } };
     const controller = new AbortController();
     let timer;
     try {
       const response = await Promise.race([
-        Promise.resolve().then(() => generate({ model, contents, config: { systemInstruction: SYSTEM + " Sertakan coverage full/partial/none. Full hanya jika kalimat kutipan membuktikan atau menyanggah SELURUH klaim, termasuk semua angka, satuan, subklaim dan batas cakupan; kesamaan topik atau bukti untuk satu dari beberapa bidang saja adalah partial. Context matches hanya jika isi sumber benar-benar menunjukkan pelaku, waktu, lokasi dan peristiwa yang sama; informasi tak tersedia harus unknown. Verifikasi WAJIB didasarkan HANYA pada sumber terpercaya.", responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0, maxOutputTokens: 3072, abortSignal: controller.signal } })),
+        Promise.resolve().then(() => generate({ model, contents, config: { systemInstruction: SYSTEM + " Sertakan coverage full/partial/none. Full hanya jika kalimat kutipan membuktikan atau menyanggah SELURUH klaim, termasuk semua angka, satuan, subklaim dan batas cakupan; kesamaan topik atau bukti untuk satu dari beberapa bidang saja adalah partial. Context matches hanya jika isi sumber benar-benar menunjukkan pelaku, waktu, lokasi dan peristiwa yang sama; informasi tak tersedia harus unknown. Verifikasi WAJIB didasarkan HANYA pada sumber terpercaya.", responseMimeType: "application/json", responseJsonSchema: schema, temperature: 0, maxOutputTokens: 8192, abortSignal: controller.signal } })),
         new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new AnalysisError("model_timeout")); }, timeoutMs); }),
       ]);
       const validated = validateComparisons(resolveSentenceSelections(response?.text, documents), prepared);

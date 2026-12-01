@@ -7,7 +7,7 @@ import { parseCheckResult } from "../src/lib/check-result.mjs";
 
 const claim = "Pada 2025, skor matematika Sekolah Fiktif di Kota Contoh adalah 42.";
 const time = "2026-10-31T00:00:00Z";
-function fixture(relation = "supports", text = claim, urls = ["https://example.org/fixture", "https://example.net/fixture"]) {
+function fixture(relation = "supports", text = claim, urls = ["https://kompas.com/fixture", "https://tempo.co/fixture"]) {
   const sources = normalizeWebResults({ results: urls.map(url => ({ url, title: "BUKAN FAKTA: fixture pengujian", raw_content: text })) }, claim, time)
     .map(source => ({ ...source, excerpt: text, quoteSpan: { start: 0, end: text.length } }));
   const comparison = { status: "compared", comparisons: sources.map(source => ({ evidenceId: source.id, relation, coverage: "full", quote: text,
@@ -20,7 +20,7 @@ test("full matching quoted evidence produces provisional valid; refuting evidenc
 });
 test("metadata, one domain family, partial coverage and unknown/different context remain unverified", () => {
   assert.equal(assessEvidence({ claim }).verdict, "unverified");
-  assert.equal(assessEvidence(fixture("supports", claim, ["https://a.example.org/fixture", "https://b.example.org/fixture"])).verdict, "unverified");
+  assert.equal(assessEvidence(fixture("supports", claim, ["https://a.kompas.com/fixture", "https://b.kompas.com/fixture"])).verdict, "unverified");
   for (const mutation of [{ coverage: "partial" }, { coverage: "none" }, { context: { actor: "matches", time: "unknown", location: "matches", event: "matches" } }, { context: { actor: "matches", time: "differs", location: "matches", event: "matches" } }]) {
     const data = fixture(); data.comparison.comparisons = data.comparison.comparisons.map(item => ({ ...item, ...mutation }));
     assert.equal(assessEvidence(data).verdict, "unverified");
@@ -29,7 +29,7 @@ test("metadata, one domain family, partial coverage and unknown/different contex
 test("conflicting same-context evidence blocks both factual labels", () => {
   const data = fixture(); data.comparison.comparisons[1].relation = "contradicts";
   assert.equal(assessEvidence(data).reasonCode, "conflicting_evidence");
-  const partial = fixture("supports", claim, ["https://example.org/a", "https://example.net/b", "https://example.com/c"]);
+  const partial = fixture("supports", claim, ["https://kompas.com/a", "https://tempo.co/b", "https://antaranews.com/c"]);
   partial.comparison.comparisons[2].relation = "contradicts"; partial.comparison.comparisons[2].coverage = "partial";
   assert.equal(assessEvidence(partial).reasonCode, "conflicting_evidence");
 });
@@ -62,4 +62,29 @@ test("client accepts all three automated labels with quotes, rejects fabricated 
     sources: data.sources.map(source => ({ url: source.url, title: source.title, publisher: source.publisher, kind: "web_source_content", reviewedAt: null, publishedAt: null, excerpt: source.excerpt })) };
   for (const verdict of ["valid", "hoax", "unverified"]) assert.equal(parseCheckResult({ ...body, verdict }).verdict, verdict);
   for (const mutation of [{ reviewStatus: "published" }, { assessmentType: "approved" }, { analysisAvailable: false }, { sources: [] }, { sources: body.sources.map(source => ({ ...source, kind: "web_search_metadata" })) }]) assert.equal(parseCheckResult({ ...body, ...mutation }), null);
+});
+test("trusted-domain gate blocks untrusted sources, allows 2 trusted groups in full wrapper, and preserves 2-label co.id DB consistency", () => {
+  const untrusted = fixture("supports", claim, ["https://a.blogspot.com/1", "https://example.org/2"]);
+  assert.equal(assessEvidence(untrusted).verdict, "unverified");
+  assert.equal(assessEvidence(untrusted).reasonCode, "insufficient_sources");
+  untrusted.comparison.verdict = "valid";
+  assert.equal(assessEvidence(untrusted).verdict, "unverified");
+  assert.equal(assessEvidence(untrusted).reasonCode, "insufficient_sources");
+
+  const trustedWrapper = fixture("supports", claim, ["https://kompas.com/a", "https://tempo.co/b"]);
+  trustedWrapper.comparison.verdict = "valid";
+  trustedWrapper.comparison.reason = "Didukung dua media terverifikasi Dewan Pers.";
+  assert.equal(assessEvidence(trustedWrapper).verdict, "valid");
+
+  for (const sameTwoLabel of [
+    ["https://republika.co.id/a", "https://katadata.co.id/b"],
+    ["https://tempo.co.id/a", "https://kompas.co.id/b"],
+  ]) {
+    const legacy = fixture("supports", claim, sameTwoLabel);
+    assert.equal(assessEvidence(legacy).verdict, "unverified");
+    assert.equal(assessEvidence(legacy).reasonCode, "insufficient_sources");
+    legacy.comparison.verdict = "valid";
+    assert.equal(assessEvidence(legacy).verdict, "unverified");
+    assert.equal(assessEvidence(legacy).reasonCode, "insufficient_sources");
+  }
 });

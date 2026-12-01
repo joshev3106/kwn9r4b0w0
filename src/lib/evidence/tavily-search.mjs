@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { safeSourceUrl } from "../reports/validation.mjs";
 import { parseArticleUrl } from "../ingestion/url-policy.mjs";
+import { SEARCH_INCLUDE_DOMAINS, isTrustedUrl } from "./trusted-domains.mjs";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
 const iso = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
@@ -68,12 +69,17 @@ function boundedSourceText(raw, claim, query) {
   return raw.slice(start, end).trim();
 }
 
+function normalizeCandidateUrl(rawUrl) {
+  const safe = safeSourceUrl(rawUrl);
+  if (!safe) return null;
+  try { return parseArticleUrl(safe).href; } catch { return null; }
+}
+
 export function normalizeWebResults(payload, claim, retrievedAt, query = claim) {
   if (!payload || !Array.isArray(payload.results) || payload.results.length > 20 || !iso(retrievedAt)) throw new Error("invalid_web_response");
   const sources = new Map();
-  for (const result of payload.results.slice(0, 3)) {
-    let url = safeSourceUrl(result?.url);
-    try { if (url) url = parseArticleUrl(url).href; } catch { continue; }
+  for (const result of payload.results.slice(0, 5)) {
+    const url = normalizeCandidateUrl(result?.url);
     if (!url || sources.has(url) || typeof result.title !== "string" || !result.title.trim() || result.title.length > 1000) continue;
     const raw = typeof result.raw_content === "string" ? result.raw_content.trim() : "";
     const passage = raw.length >= 20 ? boundedSourceText(raw, claim, query) : "";
@@ -85,48 +91,92 @@ export function normalizeWebResults(payload, claim, retrievedAt, query = claim) 
       evidenceKind: documentText ? "web_source_content" : "web_search_metadata", contextVerified: false };
     source.id = identity(source); webSourcePayload(source); sources.set(url, source);
   }
-  // Source-of-record priority assists discovery, never determines a verdict.
-  const primary = host => /(^|\.)(oecd\.org|worldbank\.org|unesco\.org|go\.id)$/.test(host);
-  return [...sources.values()].sort((a, b) => Number(primary(b.publisher)) - Number(primary(a.publisher)));
+  // Trusted-domain priority assists discovery, never determines a verdict.
+  return [...sources.values()].sort((a, b) => Number(isTrustedUrl(b.url)) - Number(isTrustedUrl(a.url)));
 }
 
 /** Fixed provider endpoint. No direct fetch of returned URLs or snippet-as-proof.
  * @param {{enabled?: boolean, apiKey?: string, fetchImpl?: typeof fetch, now?: () => Date, loadArticle?: (url: string) => Promise<any>, extractMissing?: boolean}} [options] */
 export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch, now = () => new Date(), loadArticle, extractMissing = false } = {}) {
+  async function searchOnce(body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetchImpl("https://api.tavily.com/search", { method: "POST", redirect: "error", signal: controller.signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(body) });
+      if ([429, 432].includes(response.status)) return { ok: false, status: "rate_limited", results: [] };
+      if (!response.ok) return { ok: false, status: [401, 403].includes(response.status) ? "access_denied" : "unavailable", results: [] };
+      const payload = await providerJson(response);
+      if (!payload || !Array.isArray(payload.results) || payload.results.length > 20) return { ok: false, status: "unavailable", results: [] };
+      return { ok: true, results: payload.results };
+    } catch { return { ok: false, status: "unavailable", results: [] }; }
+    finally { clearTimeout(timer); }
+  }
+
   return async function search(claim, query = claim) {
     const fail = status => ({ status, candidates: [], documents: [] });
     if (!enabled) return fail("disabled");
     if (!apiKey) return fail("not_configured");
     if (typeof claim !== "string" || claim.trim().length < 20 || claim.length > 1000) return fail("invalid_input");
     if (typeof query !== "string" || query.trim().length < 10 || query.length > 1000) return fail("invalid_input");
-    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const response = await fetchImpl("https://api.tavily.com/search", { method: "POST", redirect: "error", signal: controller.signal,
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ query: query.length <= 400 ? query : `${query.slice(0, 210)} ${query.slice(-180)}`,
-          topic: "general", search_depth: "basic", max_results: 3, include_raw_content: "text", include_answer: false,
-          include_images: false, auto_parameters: false, include_usage: true }) });
-      if ([429, 432].includes(response.status)) return fail("rate_limited");
-      if (!response.ok) return fail([401, 403].includes(response.status) ? "access_denied" : "unavailable");
-      const payload = await providerJson(response); clearTimeout(timer);
-      if (!payload || !Array.isArray(payload.results) || payload.results.length > 20) return fail("unavailable");
+      const boundedQuery = query.length <= 400 ? query : `${query.slice(0, 210)} ${query.slice(-180)}`;
+      const baseBody = { query: boundedQuery, topic: "general", search_depth: "basic", max_results: 5,
+        include_raw_content: "text", include_answer: false, include_images: false, auto_parameters: false, include_usage: true };
+      const first = await searchOnce({ ...baseBody, include_domains: SEARCH_INCLUDE_DOMAINS.slice(0, 300) });
+      if (!first.ok) return fail(first.status);
+
+      const trustedWithContent = new Set();
+      for (const item of first.results) {
+        const url = normalizeCandidateUrl(item?.url);
+        if (url && isTrustedUrl(url) && typeof item?.raw_content === "string" && item.raw_content.trim().length >= 20) {
+          trustedWithContent.add(url);
+        }
+      }
+
+      let combined = [...first.results];
+      if (trustedWithContent.size < 2) {
+        const second = await searchOnce(baseBody);
+        if (!second.ok) {
+          if (first.results.length === 0) return fail(second.status);
+        } else {
+          combined = [...first.results, ...second.results];
+        }
+      }
+
+      const byUrl = new Map();
+      for (const item of combined) {
+        const url = normalizeCandidateUrl(item?.url);
+        if (!url) continue;
+        const hasContent = typeof item?.raw_content === "string" && item.raw_content.trim().length >= 20;
+        const existing = byUrl.get(url);
+        if (!existing) byUrl.set(url, { ...item, url });
+        else if (hasContent && !(typeof existing.raw_content === "string" && existing.raw_content.trim().length >= 20)) {
+          byUrl.set(url, { ...existing, ...item, url });
+        }
+      }
+      let merged = [...byUrl.values()]
+        .sort((a, b) => Number(isTrustedUrl(b.url)) - Number(isTrustedUrl(a.url)))
+        .slice(0, 5);
+
       if (extractMissing) {
-        const urls = payload.results.slice(0, 3).filter(result => !(typeof result?.raw_content === "string" && result.raw_content.trim().length >= 20))
+        const urls = merged.filter(result => !(typeof result?.raw_content === "string" && result.raw_content.trim().length >= 20))
           .flatMap(result => { try { return [parseArticleUrl(result.url).href]; } catch { return []; } });
         if (urls.length) {
           try {
             const extracted = await providerJson(await fetchImpl("https://api.tavily.com/extract", { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
               headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
               body: JSON.stringify({ urls, extract_depth: "basic", format: "text", include_images: false, include_usage: true, timeout: 5 }) }));
-            if (Array.isArray(extracted?.results) && extracted.results.length <= 3) {
-              payload.results = payload.results.slice(0, 3).map(result => { const match = extracted.results.find(item => item.url === result.url && urls.includes(item.url));
+            if (Array.isArray(extracted?.results) && extracted.results.length <= 5) {
+              merged = merged.map(result => { const match = extracted.results.find(item => item.url === result.url && urls.includes(item.url));
                 return typeof match?.raw_content === "string" ? { ...result, raw_content: match.raw_content } : result; });
             }
           } catch { /* Preserve metadata and attempt only the reviewed safe client. */ }
         }
       }
       if (loadArticle) {
-        payload.results = await Promise.all(payload.results.slice(0, 3).map(async result => {
+        merged = await Promise.all(merged.map(async result => {
           if (typeof result?.raw_content === "string" && result.raw_content.trim().length >= 20) return result;
           try {
             const url = parseArticleUrl(result?.url).href;
@@ -135,11 +185,10 @@ export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch,
           } catch { return result; }
         }));
       }
-      const candidates = normalizeWebResults(payload, claim, now().toISOString(), query);
+      const candidates = normalizeWebResults({ results: merged }, claim, now().toISOString(), query);
       return { status: candidates.length ? "available" : "no_candidates", candidates,
         documents: candidates.filter(source => source.documentText).map(source => ({ evidenceId: source.id,
           sourceUrl: source.url, text: source.documentText, retrievedAt: source.retrievedAt })) };
     } catch { return fail("unavailable"); }
-    finally { clearTimeout(timer); }
   };
 }

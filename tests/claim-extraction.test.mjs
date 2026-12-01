@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClaimExtractor, validateExtractedClaim } from "../src/lib/analysis/claim-extraction.mjs";
+import { createClaimExtractor, normalizeClaimText, validateExtractedClaim } from "../src/lib/analysis/claim-extraction.mjs";
 import { createClaimReviewPipeline, inspectCandidateContext } from "../src/lib/analysis/claim-pipeline.mjs";
 import { createEvidenceAnalyzer } from "../src/lib/analysis/evidence-analysis.mjs";
 import { normalizeFactCheckResponse } from "../src/lib/evidence/google-fact-check.mjs";
@@ -81,4 +81,28 @@ test("pipeline distinguishes provider failure, model failure and zero candidates
   assert.equal(empty.status, "no_evidence"); assert.equal(empty.draft.verdict, "unverified");
   const unavailableModel = await createClaimReviewPipeline({ extract: extractor(), search: async () => ({ status: "available", candidates: sources() }), analyze: async () => ({ status: "model_not_found", draft: null }) })(input);
   assert.equal(unavailableModel.status, "model_not_found"); assert.equal(unavailableModel.stage, "analysis"); assert.equal(unavailableModel.draft, null);
+});
+test("normalizeClaimText strips bullets/numbering and extractor accepts bulleted or quoted claims", async () => {
+  assert.equal(normalizeClaimText("- Sugiono disebut terpilih menjadi Wakil Presiden pada akhir November 2026."), "Sugiono disebut terpilih menjadi Wakil Presiden pada akhir November 2026.");
+  assert.equal(normalizeClaimText("• Klaim pertama di Kota Contoh pada 2025.\n1. Klaim kedua di Kota Contoh pada 2025."), "Klaim pertama di Kota Contoh pada 2025.\nKlaim kedua di Kota Contoh pada 2025.");
+  for (const rawInput of [`- ${quote}`, `• ${quote}`, `1. ${quote}`, `“${quote}”`]) {
+    const result = await extractor()({ text: rawInput, category: "education" });
+    assert.equal(result.status, "extracted");
+    assert.equal(result.claim.text, quote);
+  }
+});
+test("wholeTextFallback rescues mismatched quotes up to 1000 chars and keeps >1000 chars failing", async () => {
+  const shortClaim = "Sugiono disebut terpilih menjadi Wakil Presiden pada akhir November 2026.";
+  const mismatched = JSON.stringify({ outcome: "extracted", claims: [{ quote: "Kalimat parafrase model yang tidak persis sama dengan masukan pengguna.", subject: "Entitas Palsu", time: "2099", location: "Kota Palsu" }], searchQuery: "https://contoh-buruk.example/2099" });
+  const rescued = await extractor({ includeSearchQuery: true, wholeTextFallback: true, generate: async () => ({ text: mismatched }) })({ text: `- ${shortClaim}`, category: "politics" });
+  assert.equal(rescued.status, "extracted");
+  assert.equal(rescued.claim.wholeTextFallback, true);
+  assert.equal(rescued.claim.text, shortClaim);
+  assert.equal(rescued.claim.subject, null);
+  assert.equal(rescued.claim.time, null);
+  assert.equal(rescued.claim.location, null);
+  assert.equal(rescued.claim.searchQuery, shortClaim);
+  const longText = `${quote} `.repeat(40);
+  const tooLong = await extractor({ includeSearchQuery: true, wholeTextFallback: true, generate: async () => ({ text: mismatched }) })({ text: longText, category: "education" });
+  assert.equal(tooLong.status, "invalid_quote");
 });
