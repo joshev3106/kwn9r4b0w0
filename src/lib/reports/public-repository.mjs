@@ -71,3 +71,17 @@ export async function getPublicReport(client, id) {
     })) };
   } catch { throw new PublicReportsError("unavailable"); }
 }
+
+export async function getPublicReportStats(client) {
+  try {
+    const counts = await Promise.all(["valid", "hoax", "unverified"].map(verdict =>
+      client.from("reports").select("id", { count: "exact", head: true })
+        .eq("review_status", "published").eq("verdict", verdict)
+        .abortSignal(AbortSignal.timeout(5000)),
+    ));
+    if (counts.some(item => item.error || !Number.isInteger(item.count))) return null;
+    return { valid: counts[0].count, hoax: counts[1].count, unverified: counts[2].count };
+  } catch {
+    return null;
+  }
+}

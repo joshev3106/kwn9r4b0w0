@@ -1,6 +1,6 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
-import { getPublicReport, listPublicReports, PublicReportsError } from "./public-repository.mjs";
+import { getPublicReport, getPublicReportStats, listPublicReports, PublicReportsError } from "./public-repository.mjs";
 
 // Always anonymous: never read SSR admin cookies for a public page/API.
 function publicClient() {
@@ -15,3 +15,10 @@ function publicClient() {
 export type ReportFilters = { q: string; category: string; verdict: string; page: number };
 export const loadPublicReports = (filters: ReportFilters) => listPublicReports(publicClient(), filters);
 export const loadPublicReport = (id: string) => getPublicReport(publicClient(), id);
+export async function loadPublicStats() {
+  try {
+    return await getPublicReportStats(publicClient());
+  } catch {
+    return null;
+  }
+}

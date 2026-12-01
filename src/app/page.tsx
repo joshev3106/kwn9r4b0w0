@@ -1,37 +1,168 @@
-﻿import Link from "next/link";
-import { CheckForm } from "@/components/check-form";
-import { HeroAtmosphere } from "@/components/hero-atmosphere";
+import Image from "next/image";
+import Link from "next/link";
 import { Suspense } from "react";
-import { RecentReports, ReportsLoading } from "@/components/public-reports";
+import { CheckForm } from "@/components/check-form";
+import {
+  ArrowRightIcon,
+  BookOpenIcon,
+  FileTextIcon,
+  LandmarkIcon,
+  LeafIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  UserCheckIcon,
+} from "@/components/icons";
+import { PublicStatsStrip, RecentReports, ReportsLoading } from "@/components/public-reports";
 
 export const dynamic = "force-dynamic";
 
-const categories = [
-  { title: "Pendidikan", info: "Beasiswa, kebijakan sekolah, dan akses pendidikan." },
-  { title: "Politik", info: "Pernyataan publik dan kebijakan dalam konteksnya." },
-  { title: "Konservasi Alam", info: "Lingkungan, satwa, dan pelestarian ekosistem." },
+const focusCategories = [
+  { key: "education", title: "Pendidikan", Icon: BookOpenIcon },
+  { key: "politics", title: "Politik", Icon: LandmarkIcon },
+  { key: "conservation", title: "Konservasi Alam", Icon: LeafIcon },
+] as const;
+
+const workflowSteps = [
+  {
+    title: "1. Input Klaim",
+    desc: "Masukkan URL artikel atau teks klaim yang meragukan ke sistem kami.",
+    Icon: FileTextIcon,
+    accent: true,
+  },
+  {
+    title: "2. Cari Sumber",
+    desc: "Sistem mencari referensi silang dari sumber tepercaya dan media terverifikasi.",
+    Icon: SearchIcon,
+    accent: false,
+  },
+  {
+    title: "3. Analisis Bukti",
+    desc: "Mencocokkan konteks, tanggal, lokasi, dan kutipan bukti yang ditemukan.",
+    Icon: ShieldCheckIcon,
+    accent: false,
+  },
+  {
+    title: "4. Tinjauan Laporan",
+    desc: "Editor memverifikasi hasil sebelum dipublikasikan sebagai laporan resmi.",
+    Icon: UserCheckIcon,
+    accent: false,
+  },
 ];
 
 export default function Home() {
-  return <>
-    <div className="hero-stage">
-    <HeroAtmosphere />
-    <section className="hero shell">
-      <div className="eyebrow"><span className="dot" /> Verifikasi informasi publik</div>
-      <h1>Jangan hanya baca beritanya.<br /><em>Periksa faktanya.</em></h1>
-      <p className="hero-text">Periksa klaim tentang pendidikan, politik, dan konservasi alam berdasarkan sumber yang dapat ditelusuri.</p>
-      <div className="hero-workspace"><CheckForm /><aside className="workflow card"><span className="eyebrow">Bukti jadi dasar</span><h2>Kesimpulan perlu sumber.</h2><p>Alur pemeriksaan dari klaim hingga tinjauan admin.</p><ol><li>Masukkan klaim</li><li>Cari sumber pembanding</li><li>Analisis kecocokan bukti</li><li>Tinjauan laporan oleh admin</li></ol><p className="hint">Tanpa bukti yang cukup, klaim tetap belum dapat diverifikasi.</p></aside></div>
-      <p className="editorial-note">Hasil AI bersifat bantuan analisis, bukan keputusan final. Laporan publik ditinjau admin.</p>
-    </section>
-    </div>
-    <section className="section alt"><div className="shell"><div className="section-head section-heading-row"><div><div className="eyebrow">Telusuri bukti</div><h2>Laporan terbaru</h2></div><Link className="text-link" href="/reports">Semua laporan <span aria-hidden="true">→</span></Link></div>
-      <Suspense fallback={<ReportsLoading />}><RecentReports /></Suspense>
-    </div></section>
-    <section className="section shell"><div className="section-head"><div className="eyebrow">Tiga bidang fokus</div><h2>Informasi dekat dengan kita.</h2></div><div className="card-grid">{categories.map((category, index) => <article className="card topic-card" key={category.title}><span className="topic-index">0{index + 1}</span><h3>{category.title}</h3><p>{category.info}</p></article>)}</div></section>
-    <section id="cara-kerja" className="section shell"><div className="section-head"><div className="eyebrow">Cara kerja</div><h2>Dari klaim ke laporan transparan.</h2><p>Verifikasi menilai klaim yang spesifik, termasuk waktu, lokasi, dan konteksnya.</p></div><div className="steps">
-      <article className="step"><span>01 / MASUKAN</span><h3>Berikan konteks</h3><p>Kirim teks atau tautan. Validasi format masukan sudah tersedia tanpa login.</p></article>
-      <article className="step"><span>02 / BUKTI</span><h3>Telusuri referensi</h3><p>Sistem mencari kandidat referensi dan membantu analisis klaim. Metadata saja belum membuktikan kecocokan waktu, lokasi, dan konteks.</p></article>
-      <article className="step"><span>03 / TINJAUAN</span><h3>Periksa sebelum publikasi</h3><p>Admin meninjau bukti dan penjelasan sebelum menyetujui publikasi. Laporan yang disetujui dapat ditelusuri tanpa login.</p></article>
-    </div></section>
-  </>;
+  return (
+    <>
+      <section className="hero-stage">
+        <Image
+          src="/images/hero-left.png"
+          alt=""
+          width={240}
+          height={240}
+          className="hero-art hero-art-left"
+          aria-hidden="true"
+          unoptimized
+        />
+        <Image
+          src="/images/hero-right.png"
+          alt=""
+          width={240}
+          height={240}
+          className="hero-art hero-art-right"
+          aria-hidden="true"
+          unoptimized
+        />
+
+        <div className="shell hero-centered">
+          <div className="hero-pill">Detect-In · Verifikasi Informasi Publik</div>
+          <h1>
+            Jangan hanya baca beritanya.
+            <br />
+            <em>Periksa faktanya.</em>
+          </h1>
+          <p className="hero-text">
+            Periksa klaim tentang pendidikan, politik, dan konservasi alam berdasarkan sumber yang dapat
+            ditelusuri dan ditinjau secara independen.
+          </p>
+
+          <Suspense
+            fallback={
+              <div className="stats-strip" aria-hidden="true">
+                <div className="stat-card">
+                  <div>
+                    <strong className="stat-value">—</strong>
+                    <span className="stat-label">Klaim Terverifikasi</span>
+                  </div>
+                </div>
+                <div className="stat-card">
+                  <div>
+                    <strong className="stat-value">—</strong>
+                    <span className="stat-label">Hoaks Terdeteksi</span>
+                  </div>
+                </div>
+                <div className="stat-card">
+                  <div>
+                    <strong className="stat-value">—</strong>
+                    <span className="stat-label">Belum Diverifikasi</span>
+                  </div>
+                </div>
+              </div>
+            }
+          >
+            <PublicStatsStrip />
+          </Suspense>
+
+          <div className="hero-check-wrap">
+            <CheckForm />
+          </div>
+
+          <div className="focus-categories">
+            <span>Fokus Kategori:</span>
+            {focusCategories.map(({ key, title, Icon }) => (
+              <Link key={key} href={`/reports?category=${key}`} className="category-chip">
+                <Icon size={15} />
+                {title}
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="cara-kerja" className="section section-white">
+        <div className="shell">
+          <div className="section-head centered">
+            <h2>Bagaimana Detect-In bekerja</h2>
+            <p>Proses verifikasi transparan dari klaim hingga publikasi.</p>
+          </div>
+          <div className="steps-4">
+            {workflowSteps.map(({ title, desc, Icon, accent }) => (
+              <article className="step-card" key={title}>
+                <div className={`step-icon-tile${accent ? " is-accent" : ""}`}>
+                  <Icon size={22} />
+                </div>
+                <h3>{title}</h3>
+                <p>{desc}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="shell">
+          <div className="section-heading-row">
+            <div className="section-head" style={{ marginBottom: 0 }}>
+              <h2>Laporan Terbaru</h2>
+              <p style={{ marginBottom: 0 }}>Klaim publik yang telah selesai diverifikasi oleh tim redaksi.</p>
+            </div>
+            <Link className="text-link" href="/reports">
+              Lihat semua laporan <ArrowRightIcon size={15} />
+            </Link>
+          </div>
+          <Suspense fallback={<ReportsLoading />}>
+            <RecentReports />
+          </Suspense>
+        </div>
+      </section>
+    </>
+  );
 }
