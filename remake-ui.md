@@ -35,7 +35,7 @@
 6. **Admin Dashboard & Editor (`/admin`, `/admin/[id]` — `node-id: 17:211`)**
    - Dibungkus `AdminShell`: sidebar kiri `#113C2B` (`Detect-In Admin`, menu `Antrean Tinjauan`, `Buat draft`, `Laporan Publik ↗`, `Beranda Publik ↗`, profil email editor + tombol `Keluar`).
    - Halaman `/admin`: 4 kartu KPI nyata dari `counts` API (`Menunggu Tinjauan (Draft)`, `Dipublikasikan`, `Diarsipkan`, `Total Laporan`), bar filter (pencarian klaim, kategori, status termasuk `Semua Status`, `Reset`, `Muat ulang`), tabel antrean dengan tombol `Edit Laporan` dan `Tinjau`, serta pagination.
-   - Halaman `/admin/[id]` & `/admin/new`: Editor BE-03/AI-02 lengkap di dalam `AdminShell`, ditambah pengingat visual apabila `automated_assessment.verdict` bernilai `valid`/`hoax` sedangkan dropdown `Hasil tinjauan` editorial masih `unverified`.
+   - Halaman `/admin/[id]` & `/admin/new`: Editor BE-03/AI-02 lengkap di dalam `AdminShell`, disusun dengan layout **2 kolom seimbang** pada desktop (`admin-editor-grid`: form editor utama di kiri; kartu *Penilaian otomatis*, *Keputusan editorial*, *Kandidat referensi*, dan *Riwayat perubahan* di kolom kanan), sidebar admin sticky (`height: 100vh`) agar navigasi & tombol keluar selalu terlihat, transisi klik/active halus tanpa kedipan (`setLoaded(false)` & `setResult(null)` dihilangkan saat simpan/filter), serta pengingat visual apabila `automated_assessment.verdict` bernilai `valid`/`hoax` sedangkan dropdown `Hasil tinjauan` editorial masih `unverified`.
 
 ---
 

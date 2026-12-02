@@ -41,6 +41,7 @@
 
 html {
   scroll-padding-top: 88px;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -234,6 +235,7 @@ h3 {
 }
 
 .nav-cta {
+  height: 40px;
   min-height: 40px;
   padding: 8px 18px;
   font-size: 0.875rem;
@@ -261,6 +263,7 @@ h3 {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  height: 46px;
   min-height: 46px;
   padding: 10px 18px;
   border: 1px solid transparent;
@@ -268,7 +271,11 @@ h3 {
   font-size: 0.9rem;
   font-weight: 600;
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .primary {
@@ -278,6 +285,7 @@ h3 {
 
 .primary:hover:not(:disabled) {
   background: var(--accent-hover);
+  box-shadow: 0 4px 12px rgba(35, 122, 87, 0.18);
 }
 
 .subtle {
@@ -295,6 +303,7 @@ h3 {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--success);
+  height: 40px;
   min-height: 40px;
   padding: 8px 14px;
   font-size: 0.85rem;
@@ -302,6 +311,41 @@ h3 {
 
 .mint-btn:hover:not(:disabled) {
   background: #d5ede3;
+}
+
+.page-pill,
+.icon-square-link,
+.category-chip,
+.admin-nav-item,
+.check-tab,
+.related-item,
+.stat-card,
+.admin-kpi-card {
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.page-pill:active:not(:disabled),
+.icon-square-link:active,
+.category-chip:active,
+.admin-nav-item:active,
+.check-tab:active {
+  transform: scale(0.98);
+}
+
+.check-tab:not(.selected):hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.page-pill:hover:not(:disabled):not(.is-active) {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.is-refreshing {
+  opacity: 0.62;
+  transition: opacity 0.16s ease;
 }
 
 button:disabled {
@@ -334,9 +378,7 @@ fieldset:disabled label {
   margin-bottom: 8px;
 }
 
-input:not([type="radio"]):not([type="checkbox"]),
-select,
-textarea {
+:where(input:not([type="radio"]):not([type="checkbox"]), select, textarea) {
   width: 100%;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -347,9 +389,24 @@ textarea {
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-input:not([type="radio"]):not([type="checkbox"]):focus,
-select:focus,
-textarea:focus {
+:where(input:not([type="radio"]):not([type="checkbox"])) {
+  height: 46px;
+  padding: 0 14px;
+}
+
+:where(select) {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 46px;
+  padding: 0 38px 0 14px;
+  line-height: 1.2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235b6472' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+}
+
+:where(input:not([type="radio"]):not([type="checkbox"]), select, textarea):focus {
   background: var(--surface-1);
   border-color: var(--accent);
 }
@@ -381,7 +438,7 @@ textarea::placeholder {
 }
 
 .input-with-icon input {
-  padding-left: 42px;
+  padding-left: 44px;
 }
 
 .input-with-icon.has-trailing input {
@@ -700,9 +757,9 @@ textarea::placeholder {
 
 .check-inline-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 200px auto;
+  grid-template-columns: minmax(0, 1fr) 185px auto;
   gap: 12px;
-  align-items: start;
+  align-items: center;
 }
 
 .check-inline-row .field,
@@ -716,6 +773,10 @@ textarea::placeholder {
   gap: 12px;
   align-items: end;
   margin-top: 14px;
+}
+
+.check-submit-btn {
+  min-width: 192px;
 }
 
 .check-hint-row {
@@ -1539,6 +1600,10 @@ textarea::placeholder {
 }
 
 .admin-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
   background: var(--forest);
   color: #ffffff;
   display: flex;
@@ -1613,6 +1678,7 @@ textarea::placeholder {
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #ffffff;
+  height: 40px;
   min-height: 40px;
 }
 
@@ -1693,6 +1759,28 @@ textarea::placeholder {
   gap: 20px;
 }
 
+.admin-editor-wrap {
+  width: 100%;
+}
+
+.admin-new-wrap {
+  width: min(920px, 100%);
+}
+
+.admin-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 420px);
+  gap: 24px;
+  align-items: start;
+}
+
+.admin-editor-main,
+.admin-editor-aside {
+  min-width: 0;
+  display: grid;
+  gap: 20px;
+}
+
 .admin-toolbar {
   display: flex;
   align-items: center;
@@ -1764,6 +1852,7 @@ textarea::placeholder {
 }
 
 .admin-row-actions .button {
+  height: 38px;
   min-height: 38px;
   padding: 6px 12px;
   font-size: 0.82rem;
@@ -1821,17 +1910,26 @@ textarea::placeholder {
 }
 
 /* Responsive */
-@media (max-width: 1120px) {
+@media (max-width: 1320px) {
   .hero-art {
     display: none;
   }
+}
 
+@media (max-width: 1120px) {
   .admin-shell {
     grid-template-columns: 1fr;
   }
 
   .admin-sidebar {
+    position: static;
+    height: auto;
+    overflow-y: visible;
     padding: 16px 20px;
+  }
+
+  .admin-editor-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .admin-sidebar-nav {
@@ -1962,6 +2060,10 @@ textarea::placeholder {
   .steps-4,
   .footer-grid {
     grid-template-columns: 1fr;
+  }
+
+  .check-submit-btn {
+    width: 100%;
   }
 
   .check-form-body {

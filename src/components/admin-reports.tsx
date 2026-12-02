@@ -36,6 +36,7 @@ export function AdminReportList() {
   const [appliedQuery, setAppliedQuery] = useState("");
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<{ reports: ReportSummary[]; total: number; counts?: AdminCounts } | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
 
@@ -46,10 +47,17 @@ export function AdminReportList() {
     if (appliedQuery) params.set("q", appliedQuery);
     api(`/api/admin/reports?${params.toString()}`)
       .then(value => {
-        if (active) setResult(value);
+        if (active) {
+          setResult(value);
+          setError("");
+          setLoading(false);
+        }
       })
       .catch(() => {
-        if (active) setError("Antrean belum dapat dimuat. Periksa sesi dan coba lagi.");
+        if (active) {
+          setError("Antrean belum dapat dimuat. Periksa sesi dan coba lagi.");
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
@@ -57,18 +65,18 @@ export function AdminReportList() {
   }, [status, category, appliedQuery, page, refresh]);
 
   function reload() {
-    setResult(null);
+    setLoading(true);
     setError("");
     setRefresh(value => value + 1);
   }
 
   function resetFilters() {
+    setLoading(true);
     setStatus("draft");
     setCategory("");
     setSearchInput("");
     setAppliedQuery("");
     setPage(1);
-    setResult(null);
     setError("");
   }
 
@@ -110,9 +118,9 @@ export function AdminReportList() {
         className="card admin-filters-bar"
         onSubmit={event => {
           event.preventDefault();
+          setLoading(true);
           setAppliedQuery(searchInput.trim());
           setPage(1);
-          setResult(null);
           setError("");
         }}
       >
@@ -143,9 +151,9 @@ export function AdminReportList() {
             id="admin-category-filter"
             value={category}
             onChange={event => {
+              setLoading(true);
               setCategory(event.target.value);
               setPage(1);
-              setResult(null);
               setError("");
             }}
           >
@@ -166,9 +174,9 @@ export function AdminReportList() {
             id="report-status"
             value={status}
             onChange={event => {
+              setLoading(true);
               setStatus(event.target.value);
               setPage(1);
-              setResult(null);
               setError("");
             }}
           >
@@ -210,7 +218,7 @@ export function AdminReportList() {
           <p>Tidak ada laporan yang cocok dengan filter atau status ini.</p>
         </div>
       ) : (
-        <div className="reports-table-card">
+        <div className={`reports-table-card${loading ? " is-refreshing" : ""}`} aria-busy={loading}>
           <div className="admin-table-head" aria-hidden="true">
             <span>ID</span>
             <span>Klaim &amp; Judul Laporan</span>
@@ -261,10 +269,10 @@ export function AdminReportList() {
               <button
                 className="page-pill"
                 type="button"
-                disabled={page === 1}
+                disabled={page === 1 || loading}
                 onClick={() => {
+                  setLoading(true);
                   setPage(page - 1);
-                  setResult(null);
                 }}
               >
                 Sebelumnya
@@ -272,10 +280,10 @@ export function AdminReportList() {
               <button
                 className="page-pill"
                 type="button"
-                disabled={page * 20 >= result.total}
+                disabled={page * 20 >= result.total || loading}
                 onClick={() => {
+                  setLoading(true);
                   setPage(page + 1);
-                  setResult(null);
                 }}
               >
                 Berikutnya
@@ -400,7 +408,6 @@ export function AdminReportEditor({ id }: { id?: string }) {
         router.replace(`/admin/${data.report.id}`);
         return;
       }
-      setLoaded(false);
       setRefresh(value => value + 1);
       setMessage(action === "save" ? "Draft dan sumber berhasil disimpan." : "Status laporan berhasil diperbarui.");
     } catch (failure) {
@@ -434,348 +441,374 @@ export function AdminReportEditor({ id }: { id?: string }) {
     );
   }
 
-  return (
-    <div className="admin-stack">
-      {report && (
-        <div className="notice" style={{ marginTop: 0 }}>
-          Status: {label(reviewStatuses, report.review_status)} · Diperbarui {timestamp(report.updated_at)}.{" "}
-          {editable ? "Perubahan disimpan sebagai draft." : "Kembalikan ke draft sebelum mengedit."}
+  const editorForm = (
+    <form
+      className="card form-card"
+      onSubmit={event => {
+        event.preventDefault();
+        void perform("save");
+      }}
+    >
+      <fieldset className="form-fields" disabled={busy || !editable}>
+        <div className="field">
+          <label className="field-label" htmlFor="claim">
+            Klaim yang diperiksa
+          </label>
+          <textarea
+            id="claim"
+            rows={4}
+            required
+            minLength={20}
+            maxLength={5000}
+            value={fields.claim}
+            onChange={event => change("claim", event.target.value)}
+          />
         </div>
-      )}
 
-      {autoAssessment && (
-        <section className="card form-card">
-          <h2 style={{ marginTop: 0 }}>Penilaian otomatis saat pemeriksaan</h2>
-          <VerdictBadge value={autoAssessment.verdict} />
-          <p style={{ marginTop: 12 }}>{autoAssessment.reason}</p>
-          <p className="hint">
-            Penilaian ini terpisah dari hasil tinjauan editorial. Periksa bukti, tentukan <strong>Hasil tinjauan</strong>,
-            klik <strong>Simpan draft</strong>, lalu setujui publikasi.
-          </p>
-        </section>
-      )}
-
-      <form
-        className="card form-card"
-        onSubmit={event => {
-          event.preventDefault();
-          void perform("save");
-        }}
-      >
-        <fieldset className="form-fields" disabled={busy || !editable}>
+        <div className="admin-columns">
           <div className="field">
-            <label className="field-label" htmlFor="claim">
-              Klaim yang diperiksa
+            <label className="field-label" htmlFor="category">
+              Kategori
             </label>
-            <textarea
-              id="claim"
-              rows={4}
-              required
-              minLength={20}
-              maxLength={5000}
-              value={fields.claim}
-              onChange={event => change("claim", event.target.value)}
-            />
-          </div>
-
-          <div className="admin-columns">
-            <div className="field">
-              <label className="field-label" htmlFor="category">
-                Kategori
-              </label>
-              <select id="category" value={fields.category} onChange={event => change("category", event.target.value)}>
-                {Object.entries(categories).map(([value, name]) => (
-                  <option key={value} value={value}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label className="field-label" htmlFor="verdict">
-                Hasil tinjauan
-              </label>
-              <select
-                id="verdict"
-                disabled={!id}
-                value={fields.verdict}
-                onChange={event => change("verdict", event.target.value)}
-              >
-                {Object.entries(verdicts).map(([value, name]) => (
-                  <option key={value} value={value}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              <p className="hint">
-                Draft baru selalu belum terverifikasi. Valid/hoaks memerlukan bukti sesuai klaim, waktu, lokasi, dan
-                konteks.
-              </p>
-            </div>
-          </div>
-
-          {verdictMismatch && editable && (
-            <p className="notice" style={{ marginTop: 0, marginBottom: 18 }}>
-              Pengingat: Penilaian otomatis menyarankan <strong>{label(verdicts, autoAssessment!.verdict)}</strong>,
-              sedangkan <strong>Hasil tinjauan</strong> editorial masih <strong>Belum dapat diverifikasi</strong>. Jika
-              Anda setuju dengan bukti tersebut, ubah dropdown Hasil tinjauan lalu klik <strong>Simpan draft</strong>{" "}
-              sebelum memublikasikan.
-            </p>
-          )}
-
-          <div className="field">
-            <label className="field-label" htmlFor="summary">
-              Ringkasan publik
-            </label>
-            <textarea
-              id="summary"
-              rows={3}
-              maxLength={3000}
-              value={fields.summary}
-              onChange={event => change("summary", event.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="reasoning">
-              Penjelasan dan hubungan bukti
-            </label>
-            <textarea
-              id="reasoning"
-              rows={5}
-              maxLength={8000}
-              value={fields.reasoning}
-              onChange={event => change("reasoning", event.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="admin-notes">
-              Catatan internal (khusus admin)
-            </label>
-            <textarea
-              id="admin-notes"
-              rows={3}
-              maxLength={5000}
-              value={fields.adminNotes}
-              onChange={event => change("adminNotes", event.target.value)}
-            />
-          </div>
-
-          <h2>Sumber editorial</h2>
-          <p className="hint">
-            Masukkan sumber asli dan kutipan singkat yang relevan. Menambahkan tautan tidak otomatis membuktikan klaim.
-          </p>
-
-          {fields.sources.map((source, index) => (
-            <fieldset className="admin-source" key={index}>
-              <legend>Sumber {index + 1}</legend>
-              {(
-                [
-                  ["url", "URL sumber"],
-                  ["title", "Judul sumber"],
-                  ["excerpt", "Kutipan singkat"],
-                ] as const
-              ).map(([key, name]) => (
-                <div className="field" key={key}>
-                  <label className="field-label" htmlFor={`source-${index}-${key}`}>
-                    {name}
-                  </label>
-                  <input
-                    id={`source-${index}-${key}`}
-                    type={key === "url" ? "url" : "text"}
-                    required={key !== "excerpt"}
-                    maxLength={key === "title" ? 1000 : 2000}
-                    value={source[key]}
-                    onChange={event =>
-                      change(
-                        "sources",
-                        fields.sources.map((item, i) => (i === index ? { ...item, [key]: event.target.value } : item)),
-                      )
-                    }
-                  />
-                </div>
+            <select id="category" value={fields.category} onChange={event => change("category", event.target.value)}>
+              {Object.entries(categories).map(([value, name]) => (
+                <option key={value} value={value}>
+                  {name}
+                </option>
               ))}
-              <div className="field">
-                <label className="field-label" htmlFor={`source-${index}-date`}>
-                  Tanggal terbit (opsional)
+            </select>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="verdict">
+              Hasil tinjauan
+            </label>
+            <select
+              id="verdict"
+              disabled={!id}
+              value={fields.verdict}
+              onChange={event => change("verdict", event.target.value)}
+            >
+              {Object.entries(verdicts).map(([value, name]) => (
+                <option key={value} value={value}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <p className="hint">
+              Draft baru selalu belum terverifikasi. Valid/hoaks memerlukan bukti sesuai klaim, waktu, lokasi, dan
+              konteks.
+            </p>
+          </div>
+        </div>
+
+        {verdictMismatch && editable && (
+          <p className="notice" style={{ marginTop: 0, marginBottom: 18 }}>
+            Pengingat: Penilaian otomatis menyarankan <strong>{label(verdicts, autoAssessment!.verdict)}</strong>,
+            sedangkan <strong>Hasil tinjauan</strong> editorial masih <strong>Belum dapat diverifikasi</strong>. Jika
+            Anda setuju dengan bukti tersebut, ubah dropdown Hasil tinjauan lalu klik <strong>Simpan draft</strong>{" "}
+            sebelum memublikasikan.
+          </p>
+        )}
+
+        <div className="field">
+          <label className="field-label" htmlFor="summary">
+            Ringkasan publik
+          </label>
+          <textarea
+            id="summary"
+            rows={3}
+            maxLength={3000}
+            value={fields.summary}
+            onChange={event => change("summary", event.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="reasoning">
+            Penjelasan dan hubungan bukti
+          </label>
+          <textarea
+            id="reasoning"
+            rows={6}
+            maxLength={8000}
+            value={fields.reasoning}
+            onChange={event => change("reasoning", event.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="admin-notes">
+            Catatan internal (khusus admin)
+          </label>
+          <textarea
+            id="admin-notes"
+            rows={3}
+            maxLength={5000}
+            value={fields.adminNotes}
+            onChange={event => change("adminNotes", event.target.value)}
+          />
+        </div>
+
+        <h2>Sumber editorial</h2>
+        <p className="hint">
+          Masukkan sumber asli dan kutipan singkat yang relevan. Menambahkan tautan tidak otomatis membuktikan klaim.
+        </p>
+
+        {fields.sources.map((source, index) => (
+          <fieldset className="admin-source" key={index}>
+            <legend>Sumber {index + 1}</legend>
+            {(
+              [
+                ["url", "URL sumber"],
+                ["title", "Judul sumber"],
+                ["excerpt", "Kutipan singkat"],
+              ] as const
+            ).map(([key, name]) => (
+              <div className="field" key={key}>
+                <label className="field-label" htmlFor={`source-${index}-${key}`}>
+                  {name}
                 </label>
                 <input
-                  id={`source-${index}-date`}
-                  type="date"
-                  value={source.publishedAt?.slice(0, 10) || ""}
+                  id={`source-${index}-${key}`}
+                  type={key === "url" ? "url" : "text"}
+                  required={key !== "excerpt"}
+                  maxLength={key === "title" ? 1000 : 2000}
+                  value={source[key]}
                   onChange={event =>
                     change(
                       "sources",
-                      fields.sources.map((item, i) =>
-                        i === index
-                          ? { ...item, publishedAt: event.target.value ? `${event.target.value}T00:00:00Z` : null }
-                          : item,
-                      ),
+                      fields.sources.map((item, i) => (i === index ? { ...item, [key]: event.target.value } : item)),
                     )
                   }
                 />
               </div>
-              <button
-                type="button"
-                className="button subtle"
-                onClick={() => change("sources", fields.sources.filter((_, i) => i !== index))}
-              >
-                Hapus sumber {index + 1}
-              </button>
-            </fieldset>
-          ))}
-
-          <div className="admin-toolbar">
+            ))}
+            <div className="field">
+              <label className="field-label" htmlFor={`source-${index}-date`}>
+                Tanggal terbit (opsional)
+              </label>
+              <input
+                id={`source-${index}-date`}
+                type="date"
+                value={source.publishedAt?.slice(0, 10) || ""}
+                onChange={event =>
+                  change(
+                    "sources",
+                    fields.sources.map((item, i) =>
+                      i === index
+                        ? { ...item, publishedAt: event.target.value ? `${event.target.value}T00:00:00Z` : null }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            </div>
             <button
               type="button"
               className="button subtle"
-              disabled={fields.sources.length >= 20}
-              onClick={() =>
-                change("sources", [...fields.sources, { url: "", title: "", excerpt: "", publishedAt: null }])
-              }
+              onClick={() => change("sources", fields.sources.filter((_, i) => i !== index))}
             >
-              Tambah sumber
+              Hapus sumber {index + 1}
             </button>
-            <button className="button primary" type="submit">
-              {busy ? "Memproses…" : "Simpan draft"}
+          </fieldset>
+        ))}
+
+        <div className="admin-toolbar">
+          <button
+            type="button"
+            className="button subtle"
+            disabled={fields.sources.length >= 20}
+            onClick={() =>
+              change("sources", [...fields.sources, { url: "", title: "", excerpt: "", publishedAt: null }])
+            }
+          >
+            Tambah sumber
+          </button>
+          <button className="button primary" type="submit">
+            {busy ? "Memproses…" : "Simpan draft"}
+          </button>
+        </div>
+
+        {!id && (
+          <div className="notice">
+            <p style={{ marginTop: 0 }}>
+              Opsional: cari referensi dan buat penilaian otomatis dengan bantuan Gemini. Layanan analisis harus
+              diaktifkan pengelola. Hasil tinjauan editorial dan persetujuan publikasi tetap ditentukan admin.
+            </p>
+            <button
+              type="button"
+              className="button subtle"
+              disabled={fields.claim.trim().length < 20}
+              onClick={() => void perform("analyze")}
+            >
+              Analisis teks menjadi draft
             </button>
           </div>
+        )}
+      </fieldset>
+    </form>
+  );
 
-          {!id && (
-            <div className="notice">
-              <p style={{ marginTop: 0 }}>
-                Opsional: cari referensi dan buat penilaian otomatis dengan bantuan Gemini. Layanan analisis harus
-                diaktifkan pengelola. Hasil tinjauan editorial dan persetujuan publikasi tetap ditentukan admin.
-              </p>
-              <button
-                type="button"
-                className="button subtle"
-                disabled={fields.claim.trim().length < 20}
-                onClick={() => void perform("analyze")}
-              >
-                Analisis teks menjadi draft
-              </button>
-            </div>
-          )}
-        </fieldset>
-      </form>
-
-      {report && report.report_sources.some(source => source.candidate_key) && (
-        <section className="card form-card">
-          <h2 style={{ marginTop: 0 }}>Kandidat referensi hasil pencarian</h2>
-          <p className="hint">
-            Referensi dan kutipan membantu review, belum membuktikan kecocokan konteks. Provenance dipertahankan saat
-            draft diedit.
+  if (!report) {
+    return (
+      <div className="admin-stack">
+        {editorForm}
+        {busy && <p role="status">Memproses permintaan…</p>}
+        {error && (
+          <p className="alert error" role="alert">
+            {error}
           </p>
-          {report.report_sources
-            .filter(source => source.candidate_key)
-            .map(source => (
-              <article className="admin-source" key={source.id}>
-                <h3>
-                  {safeSourceUrl(source.source_url) ? (
-                    <a
-                      className="text-link"
-                      href={safeSourceUrl(source.source_url)!}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {source.source_title} ↗
-                    </a>
-                  ) : (
-                    source.source_title
-                  )}
-                </h3>
-                <p>{source.matched_claim}</p>
-                <p className="hint">
-                  {source.publisher} ·{" "}
-                  {source.evidence_kind === "claim_review_metadata"
-                    ? "Metadata ClaimReview; isi tidak diambil otomatis"
-                    : "Referensi web; periksa isi dan tanggal sumber"}
-                </p>
-                {source.excerpt && <blockquote className="source-excerpt">{source.excerpt}</blockquote>}
-                <p className="hint">
-                  Tanggal terbit: {source.source_published_at ? timestamp(source.source_published_at) : "Tidak tersedia"}{" "}
-                  · Tanggal ulasan: {source.review_date ? timestamp(source.review_date) : "Tidak tersedia"}
-                </p>
-              </article>
-            ))}
-        </section>
-      )}
+        )}
+        {message && (
+          <p className="notice" role="status">
+            {message}
+          </p>
+        )}
+      </div>
+    );
+  }
 
-      {report && (
-        <section className="card form-card">
-          <h2 style={{ marginTop: 0 }}>Keputusan editorial</h2>
-          {dirty && <p className="notice">Simpan perubahan sebelum mengubah status.</p>}
-          <fieldset className="form-fields" disabled={busy || dirty}>
-            {report.review_status === "draft" ? (
-              <>
-                <label className="admin-review-check">
-                  <input
-                    type="checkbox"
-                    checked={reviewed}
-                    onChange={event => setReviewed(event.target.checked)}
-                  />
-                  Saya telah memeriksa sumber, klaim, waktu, lokasi dan konteks serta menyetujui penjelasan dan hasil
-                  laporan ini.
-                </label>
-                <div className="admin-toolbar">
-                  <button
-                    className="button primary"
-                    type="button"
-                    disabled={!reviewed}
-                    onClick={() => void perform("publish")}
-                  >
-                    Setujui dan publikasikan
-                  </button>
-                  <button className="button subtle" type="button" onClick={() => void perform("reject")}>
-                    Arsipkan draft
-                  </button>
-                </div>
-                <p className="hint">
-                  Arsip menyembunyikan laporan dan mempertahankan audit. Laporan dapat dikembalikan ke draft.
-                </p>
-              </>
-            ) : (
-              <button
-                className="button subtle"
-                type="button"
-                onClick={() => void perform(report.review_status === "published" ? "retract" : "restore")}
-              >
-                {report.review_status === "published" ? "Tarik publikasi ke draft" : "Kembalikan ke draft"}
-              </button>
-            )}
-          </fieldset>
-        </section>
-      )}
+  return (
+    <div className="admin-stack">
+      <div className="notice" style={{ marginTop: 0 }}>
+        Status: {label(reviewStatuses, report.review_status)} · Diperbarui {timestamp(report.updated_at)}.{" "}
+        {editable ? "Perubahan disimpan sebagai draft." : "Kembalikan ke draft sebelum mengedit."}
+      </div>
 
-      {busy && <p role="status">Memproses permintaan…</p>}
+      {busy && <p role="status" style={{ margin: 0 }}>Memproses permintaan…</p>}
       {error && (
-        <p className="alert error" role="alert">
+        <p className="alert error" role="alert" style={{ marginTop: 0 }}>
           {error}
         </p>
       )}
       {message && (
-        <p className="notice" role="status">
+        <p className="notice" role="status" style={{ marginTop: 0 }}>
           {message}
         </p>
       )}
 
-      {report && (
-        <section className="card form-card">
-          <h2 style={{ marginTop: 0 }}>Riwayat perubahan</h2>
-          <p className="hint">Menampilkan maksimal 50 aktivitas terbaru. Identitas dan waktu dicatat oleh database.</p>
-          <ul className="admin-audit">
-            {audit.map(entry => (
-              <li key={entry.id}>
-                <strong>{auditLabel(entry.action)}</strong> · {timestamp(entry.happened_at)}
-                <br />
-                <span className="hint">Admin: {entry.actor_id || "Proses sistem"}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <div className="admin-editor-grid">
+        <div className="admin-editor-main">{editorForm}</div>
+
+        <aside className="admin-editor-aside">
+          {autoAssessment && (
+            <section className="card form-card">
+              <h2 style={{ marginTop: 0, fontSize: "1.15rem" }}>Penilaian otomatis saat pemeriksaan</h2>
+              <VerdictBadge value={autoAssessment.verdict} />
+              <p style={{ marginTop: 12, fontSize: "0.9rem", color: "var(--text-secondary)" }}>
+                {autoAssessment.reason}
+              </p>
+              <p className="hint" style={{ marginBottom: 0 }}>
+                Penilaian ini terpisah dari hasil tinjauan editorial. Periksa bukti, tentukan{" "}
+                <strong>Hasil tinjauan</strong>, klik <strong>Simpan draft</strong>, lalu setujui publikasi.
+              </p>
+            </section>
+          )}
+
+          <section className="card form-card">
+            <h2 style={{ marginTop: 0, fontSize: "1.15rem" }}>Keputusan editorial</h2>
+            {dirty && <p className="notice">Simpan perubahan sebelum mengubah status.</p>}
+            <fieldset className="form-fields" disabled={busy || dirty}>
+              {report.review_status === "draft" ? (
+                <>
+                  <label className="admin-review-check">
+                    <input
+                      type="checkbox"
+                      checked={reviewed}
+                      onChange={event => setReviewed(event.target.checked)}
+                    />
+                    Saya telah memeriksa sumber, klaim, waktu, lokasi dan konteks serta menyetujui penjelasan dan hasil
+                    laporan ini.
+                  </label>
+                  <div className="admin-toolbar">
+                    <button
+                      className="button primary"
+                      type="button"
+                      disabled={!reviewed}
+                      onClick={() => void perform("publish")}
+                    >
+                      Setujui dan publikasikan
+                    </button>
+                    <button className="button subtle" type="button" onClick={() => void perform("reject")}>
+                      Arsipkan draft
+                    </button>
+                  </div>
+                  <p className="hint" style={{ marginBottom: 0 }}>
+                    Arsip menyembunyikan laporan dan mempertahankan audit. Laporan dapat dikembalikan ke draft.
+                  </p>
+                </>
+              ) : (
+                <button
+                  className="button subtle"
+                  type="button"
+                  onClick={() => void perform(report.review_status === "published" ? "retract" : "restore")}
+                >
+                  {report.review_status === "published" ? "Tarik publikasi ke draft" : "Kembalikan ke draft"}
+                </button>
+              )}
+            </fieldset>
+          </section>
+
+          {report.report_sources.some(source => source.candidate_key) && (
+            <section className="card form-card">
+              <h2 style={{ marginTop: 0, fontSize: "1.15rem" }}>Kandidat referensi hasil pencarian</h2>
+              <p className="hint" style={{ marginTop: 0 }}>
+                Referensi dan kutipan membantu review, belum membuktikan kecocokan konteks. Provenance dipertahankan saat
+                draft diedit.
+              </p>
+              {report.report_sources
+                .filter(source => source.candidate_key)
+                .map(source => (
+                  <article className="admin-source" key={source.id}>
+                    <h3 style={{ marginTop: 0, fontSize: "0.98rem" }}>
+                      {safeSourceUrl(source.source_url) ? (
+                        <a
+                          className="text-link"
+                          href={safeSourceUrl(source.source_url)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {source.source_title} ↗
+                        </a>
+                      ) : (
+                        source.source_title
+                      )}
+                    </h3>
+                    <p style={{ fontSize: "0.88rem" }}>{source.matched_claim}</p>
+                    <p className="hint">
+                      {source.publisher} ·{" "}
+                      {source.evidence_kind === "claim_review_metadata"
+                        ? "Metadata ClaimReview; isi tidak diambil otomatis"
+                        : "Referensi web; periksa isi dan tanggal sumber"}
+                    </p>
+                    {source.excerpt && <blockquote className="source-excerpt">{source.excerpt}</blockquote>}
+                    <p className="hint" style={{ marginBottom: 0 }}>
+                      Tanggal terbit:{" "}
+                      {source.source_published_at ? timestamp(source.source_published_at) : "Tidak tersedia"} · Tanggal
+                      ulasan: {source.review_date ? timestamp(source.review_date) : "Tidak tersedia"}
+                    </p>
+                  </article>
+                ))}
+            </section>
+          )}
+
+          <section className="card form-card">
+            <h2 style={{ marginTop: 0, fontSize: "1.15rem" }}>Riwayat perubahan</h2>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Menampilkan maksimal 50 aktivitas terbaru. Identitas dan waktu dicatat oleh database.
+            </p>
+            <ul className="admin-audit" style={{ marginBottom: 0 }}>
+              {audit.map(entry => (
+                <li key={entry.id}>
+                  <strong>{auditLabel(entry.action)}</strong> · {timestamp(entry.happened_at)}
+                  <br />
+                  <span className="hint">Admin: {entry.actor_id || "Proses sistem"}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }

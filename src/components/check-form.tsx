@@ -153,7 +153,7 @@ export function CheckForm() {
                   </select>
                 </div>
 
-                <button className="button primary" type="submit" disabled={loading}>
+                <button className="button primary check-submit-btn" type="submit" disabled={loading}>
                   <SearchIcon size={16} />
                   {loading ? "Memproses klaim…" : "Periksa Sekarang"}
                 </button>
@@ -201,7 +201,7 @@ export function CheckForm() {
                       <option value="conservation">Konservasi Alam</option>
                     </select>
                   </div>
-                  <button className="button primary" type="submit" disabled={loading}>
+                  <button className="button primary check-submit-btn" type="submit" disabled={loading}>
                     <SearchIcon size={16} />
                     {loading ? "Memproses klaim…" : "Periksa Sekarang"}
                   </button>

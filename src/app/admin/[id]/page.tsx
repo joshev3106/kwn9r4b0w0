@@ -22,13 +22,20 @@ export default async function AdminReportPage({ params }: { params: Promise<{ id
 
   return (
     <AdminShell userEmail={access.user.email || "Admin"} activeNav={isNew ? "new" : "detail"}>
-      <div className="narrow">
-        <Link className="text-link" href="/admin" style={{ marginBottom: 14 }}>
+      <div className={isNew ? "admin-new-wrap" : "admin-editor-wrap"}>
+        <Link className="text-link" href="/admin" style={{ marginBottom: 12 }}>
           <ArrowLeftIcon size={15} /> Antrean laporan
         </Link>
-        <h1 className="page-title" style={{ marginBottom: 20 }}>
-          {isNew ? "Buat draft laporan" : "Tinjau laporan"}
-        </h1>
+        <div className="admin-header-row" style={{ marginBottom: 20 }}>
+          <div>
+            <h1>{isNew ? "Buat draft laporan" : "Tinjau laporan"}</h1>
+            <p>
+              {isNew
+                ? "Tambahkan klaim baru secara manual atau jalankan analisis otomatis untuk membuat draft."
+                : "Periksa bukti, tentukan hasil tinjauan editorial, simpan draft, lalu setujui publikasi."}
+            </p>
+          </div>
+        </div>
         <AdminReportEditor key={id} id={isNew ? undefined : id} />
       </div>
     </AdminShell>
