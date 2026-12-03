@@ -67,9 +67,15 @@ export function requestPinned(url, target, { signal, maxBytes = MAX_BYTES, reque
 /** Server-only Node transport; callers must reserve shared quota before URL retrieval. */
 export function createArticleFetcher({ resolver = lookup, transport = requestPinned, timeoutMs = 8000, maxBytes = MAX_BYTES, maxRedirects = 3 } = {}) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 8000 || !Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_BYTES || !Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > 3) throw new Error("invalid_fetch_limits");
-  return async function fetchArticle(input) {
+  return async function fetchArticle(input, options = {}) {
+    if (options?.signal?.aborted) throw new IngestionError("fetch_timeout");
+    const effectiveTimeout = Number.isInteger(options?.timeoutMs) && options.timeoutMs > 0
+      ? Math.min(timeoutMs, options.timeoutMs)
+      : timeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onParentAbort = () => controller.abort();
+    options?.signal?.addEventListener("abort", onParentAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
     let next = input;
     let previous;
     const seen = new Set();
@@ -90,6 +96,6 @@ export function createArticleFetcher({ resolver = lookup, transport = requestPin
       if (controller.signal.aborted) throw new IngestionError("fetch_timeout");
       if (error instanceof IngestionError) throw error;
       throw new IngestionError("source_unavailable");
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); options?.signal?.removeEventListener("abort", onParentAbort); }
   };
 }

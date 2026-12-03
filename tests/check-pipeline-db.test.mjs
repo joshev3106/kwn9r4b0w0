@@ -13,7 +13,7 @@ test("check RPCs enforce backend-only limits, leases, atomic draft save and cach
     create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     grant usage on schema public,auth to anon,authenticated,service_role;
     grant execute on function auth.uid() to anon,authenticated,service_role;`);
-  for (const name of ["0001_schema.sql","0002_access_hardening.sql","0003_source_provenance.sql","0004_admin_reports.sql","0005_check_pipeline.sql","0006_web_evidence.sql","0007_web_credit_budget.sql","0008_automated_assessment.sql"]) await db.exec(await readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8"));
+  for (const name of ["0001_schema.sql","0002_access_hardening.sql","0003_source_provenance.sql","0004_admin_reports.sql","0005_check_pipeline.sql","0006_web_evidence.sql","0007_web_credit_budget.sql","0008_automated_assessment.sql","0009_orchestration_hardening.sql"]) await db.exec(await readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), "utf8"));
   const key = "a".repeat(64), subject = "b".repeat(64);
   const sources = normalizeFactCheckResponse({ claims: [{ text: "Klaim fiktif untuk uji pipeline publik.", claimReview: [{ url: "https://example.org/pipeline-fixture", title: "Fixture pipeline", publisher: { name: "Penerbit fixture" } }] }] }, new Date().toISOString());
   const analysis = { status: "draft_ready", sources, draft: { claim: "Klaim fiktif untuk uji pipeline publik.", category: "education", verdict: "unverified", reviewStatus: "draft", summary: "Bukti fixture belum cukup.", reason: "Bukan pemeriksaan fakta nyata.", limitations: ["Fixture pengujian."], evidenceIds: [sources[0].id] } };
@@ -88,8 +88,11 @@ test("check RPCs enforce backend-only limits, leases, atomic draft save and cach
     await role("service_role"); const renewed=await reserve("web-lease");
     assert.equal(await spend(job.token),false); assert.equal(await spend(renewed.token),true);
     await db.exec("reset role"); await db.exec("update private.check_jobs set lease_until=now()-interval '1 second' where scope='web-lease'");
-    await db.exec("update private.check_counters set used=20 where scope='web-lease' and bucket='web-search-day'");
+    await db.exec("update private.check_counters set used=58 where scope='web-lease' and bucket='web-search-day'");
     await role("service_role"); const limited=await reserve("web-lease"); assert.equal(await spend(limited.token),false);
+    await db.exec("reset role");
+    assert.equal((await db.query("select count(*) as n from private.check_counters where scope='web-lease' and bucket='factcheck-day'")).rows[0].n, 0);
+    await role("service_role");
   });
   await t.test("web excerpt/hash/span persist atomically, remain private and survive cache replay", async () => {
     const text="Sumber fiktif ini tidak membuktikan klaim berita nyata.";
@@ -123,5 +126,44 @@ test("check RPCs enforce backend-only limits, leases, atomic draft save and cach
     await role("service_role");const bad=await reserve("assessment-forged");
     await assert.rejects(complete("assessment-forged",bad.token,{...document,assessment:{verdict:"valid",reason:"Bukti palsu.",reasonCode:"supported",evidenceIds:[],policyVersion:"evidence-v1"}}),error=>error.code==="22023");
     await assert.rejects(complete("assessment-forged",bad.token,{...document,assessment:{verdict:"valid",reason:"Bukti palsu.",reasonCode:"supported",evidenceIds:["invented"],policyVersion:"evidence-v1"}}),error=>error.code==="22023");
+  });
+  await t.test("0009 enforces Indonesian multi-label domain groups, kompas alias, and isolated admin budget scope", async () => {
+    const text="Kutipan fiktif yang memenuhi bentuk provenance untuk uji SQL 0009 saja.";
+    for (const [idx, urls] of [
+      ["sld-coid", ["https://republika.co.id/a", "https://katadata.co.id/b"]],
+      ["sld-goid", ["https://kemdikbud.go.id/a", "https://kemenkes.go.id/b"]],
+    ]) {
+      await role("service_role");
+      const job = await reserve(`ok-${idx}`);
+      const cands = normalizeWebResults({ results: urls.map(url => ({ url, title: "Fixture SQL 0009", raw_content: text })) }, analysis.draft.claim, new Date().toISOString())
+        .map(source => webSourcePayload({ ...source, excerpt: text, quoteSpan: { start: 0, end: text.length } }));
+      const preview = await complete(`ok-${idx}`, job.token, {
+        ...document, candidates: cands,
+        assessment: { verdict: "valid", reason: "Fixture SQL 0009.", reasonCode: "supported", evidenceIds: cands.map(c => c.candidate_key), policyVersion: "evidence-v1" },
+      });
+      assert.equal(preview.verdict, "valid");
+    }
+    for (const [idx, urls] of [
+      ["kompas-alias", ["https://kompas.com/a", "https://www.kompas.id/b"]],
+      ["same-coid", ["https://news.republika.co.id/a", "https://republika.co.id/b"]],
+    ]) {
+      await role("service_role");
+      const job = await reserve(`rej-${idx}`);
+      const cands = normalizeWebResults({ results: urls.map(url => ({ url, title: "Fixture SQL 0009", raw_content: text })) }, analysis.draft.claim, new Date().toISOString())
+        .map(source => webSourcePayload({ ...source, excerpt: text, quoteSpan: { start: 0, end: text.length } }));
+      await assert.rejects(complete(`rej-${idx}`, job.token, {
+        ...document, candidates: cands,
+        assessment: { verdict: "valid", reason: "Fixture SQL 0009.", reasonCode: "supported", evidenceIds: cands.map(c => c.candidate_key), policyVersion: "evidence-v1" },
+      }), error => error.code === "22023");
+    }
+    await db.exec("reset role");
+    const start = (await db.query("select to_timestamp(floor(extract(epoch from now())/86400)*86400) as t")).rows[0].t;
+    await db.query("insert into private.check_counters values('public-v1','jobs-day',$1,20,now()+interval '2 days') on conflict (scope,bucket,window_start) do update set used=20", [start]);
+    await db.query("insert into private.check_counters values('public-v1','web-search-day',$1,60,now()+interval '2 days') on conflict (scope,bucket,window_start) do update set used=60", [start]);
+    await role("service_role");
+    assert.equal((await reserve("public-v1")).status, "budget_exhausted");
+    const adminJob = await reserve("public-v1-admin");
+    assert.equal(adminJob.status, "reserved");
+    assert.equal((await db.query("select public.reserve_web_search($1,$2,$3) as r", ["public-v1-admin", key, adminJob.token])).rows[0].r, true);
   });
 });

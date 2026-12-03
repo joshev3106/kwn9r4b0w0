@@ -1,4 +1,5 @@
 import { assessEvidence } from "./automated-assessment.mjs";
+import { codePointLength, sliceCodePoints } from "../text-utils.mjs";
 
 /** Mechanical context flags, never proof of semantic match/contradiction.
  * Negative wording can be relevant rebuttal; flagged candidates are not discarded.
@@ -26,12 +27,18 @@ export function inspectCandidateContext(claim, candidate) {
 export function createClaimReviewPipeline({ extract, search = undefined, analyze = undefined, loadDocuments = undefined, compare = undefined, webSearch = undefined }) {
   return async function review(input, context = {}) {
     try {
-      const extraction = await extract(input);
+      const { signal, deadlineAt } = context;
+      const runtimeOptions = (signal || Number.isFinite(deadlineAt)) ? { signal, deadlineAt } : undefined;
+      if (signal?.aborted) return { status: "model_timeout", stage: "extraction", draft: null };
+      const extraction = runtimeOptions ? await extract(input, runtimeOptions) : await extract(input);
       if (extraction.status !== "extracted") return { status: extraction.status, stage: "extraction", draft: null };
       if (webSearch) {
+        if (signal?.aborted) return { status: "web_search_unavailable", stage: "retrieval", draft: null };
         const reserved = typeof context.reserveWebSearch === "function" && await context.reserveWebSearch();
         if (!reserved) return { status: "web_search_unavailable", stage: "retrieval", draft: null };
-        const result = await webSearch(extraction.claim.text, extraction.claim.searchQuery);
+        const result = runtimeOptions
+          ? await webSearch(extraction.claim.text, extraction.claim.searchQuery, runtimeOptions)
+          : await webSearch(extraction.claim.text, extraction.claim.searchQuery);
         if (!["available", "no_candidates"].includes(result.status)) {
           return { status: "web_search_unavailable", stage: "retrieval", draft: null };
         }
@@ -39,7 +46,9 @@ export function createClaimReviewPipeline({ extract, search = undefined, analyze
           ? ["Klaim utama tidak dapat dipisahkan otomatis, sehingga seluruh teks yang dikirim diperiksa sebagai satu klaim."]
           : [];
         if (result.documents?.length && compare) {
-          const compared = await compare({ claim: extraction.claim.text, category: extraction.claim.category, sources: result.candidates, documents: result.documents });
+          if (signal?.aborted) return { status: "model_timeout", stage: "comparison", draft: null };
+          const comparePayload = { claim: extraction.claim.text, category: extraction.claim.category, sources: result.candidates, documents: result.documents };
+          const compared = runtimeOptions ? await compare(comparePayload, runtimeOptions) : await compare(comparePayload);
           if (compared.status !== "compared") return { status: compared.status, stage: "comparison", draft: null };
           const sources = result.candidates.map(source => { const comparison = compared.comparisons.find(item => item.evidenceId === source.id);
             return comparison?.provenance ? { ...source, excerpt: comparison.quote, quoteSpan: comparison.provenance.span } : source; });
@@ -49,10 +58,17 @@ export function createClaimReviewPipeline({ extract, search = undefined, analyze
           let reason = compared.reason;
           if (assessment.verdict === "unverified" && compared.verdict && compared.verdict !== "unverified") {
             summary = "Bukti dari sumber terpercaya yang ditemukan belum mencukupi untuk memverifikasi klaim ini secara otomatis.";
-            const gateNote = assessment.reasonCode === "conflicting_evidence"
-              ? "Catatan: Terdapat pertentangan bukti antar sumber terpercaya yang ditemukan, sehingga klaim belum dapat disimpulkan secara otomatis."
-              : "Catatan: Meskipun terdapat indikasi awal, penilaian otomatis memerlukan konfirmasi dari setidaknya dua kelompok domain sumber terpercaya yang berbeda.";
-            reason = (compared.reason ? compared.reason + "\n\n" : "") + gateNote;
+            let gateNote;
+            if (assessment.reasonCode === "conflicting_evidence") {
+              gateNote = "Catatan: Terdapat pertentangan bukti antar sumber terpercaya yang ditemukan, sehingga klaim belum dapat disimpulkan secara otomatis.";
+            } else if (assessment.reasonCode === "partial_context") {
+              gateNote = "Catatan: Bukti dari sumber terpercaya belum mencakup seluruh klaim dengan kecocokan pelaku, waktu, lokasi, angka, dan konteks yang memadai, sehingga klaim belum dapat disimpulkan secara otomatis.";
+            } else {
+              gateNote = "Catatan: Meskipun terdapat indikasi awal, penilaian otomatis memerlukan konfirmasi dari setidaknya dua kelompok domain sumber terpercaya yang berbeda.";
+            }
+            const maxBase = Math.max(0, 7900 - codePointLength(gateNote) - 2);
+            const baseReason = compared.reason?.trim() ? sliceCodePoints(compared.reason.trim(), maxBase) : "";
+            reason = (baseReason ? `${baseReason}\n\n` : "") + gateNote;
           } else if (!summary?.trim()) {
             summary = assessment.verdict === "valid" ? "Penilaian otomatis: klaim didukung oleh bukti yang ditemukan." : assessment.verdict === "hoax" ? "Penilaian otomatis: klaim bertentangan dengan bukti yang ditemukan." : "Bukti yang tersedia belum cukup untuk menyimpulkan klaim ini.";
           }
@@ -62,12 +78,16 @@ export function createClaimReviewPipeline({ extract, search = undefined, analyze
           const limitations = compared.limitations?.length ? [...compared.limitations] : ["Kutipan dicocokkan dengan teks yang dikembalikan penyedia, bukan jaminan kebenaran atau kecocokan konteks.",
             "Teks sumber dibatasi 12.000 karakter; tanggal yang tidak tersedia tidak diperkirakan.",
             ...(result.documents.length < result.candidates.length ? ["Sebagian tautan hanya menyediakan metadata; sumber tanpa isi tidak dipakai untuk pembandingan kutipan."] : [])];
+          if (compared.droppedDocumentCount > 0) {
+            const dropNote = "Sebagian teks sumber melampaui batas ukuran pembandingan sehingga tidak seluruh dokumen dapat dianalisis sekaligus.";
+            if (!limitations.includes(dropNote)) limitations.push(dropNote);
+          }
           if (extraction.claim.wholeTextFallback) limitations.unshift(fallbackNotes[0]);
           // Stay inside persistence limits (summary 3000, reasoning 8000, max 8 limitations; one slot reserved).
           if (!summary?.trim()) summary = "Bukti yang tersedia belum cukup untuk menyimpulkan klaim ini.";
           if (!reason?.trim()) reason = assessment.reason || "Bukti yang tersedia belum cukup untuk menyimpulkan klaim ini.";
-          summary = summary.trim().slice(0, 3000);
-          reason = reason.trim().slice(0, 7900);
+          summary = sliceCodePoints(summary.trim(), 3000);
+          reason = sliceCodePoints(reason.trim(), 7900);
           limitations.splice(7);
           return { status: "draft_ready", analysisAvailable: true, sources, assessment, extractedClaim: extraction.claim, evidenceComparison: compared,
             draft: { claim: extraction.claim.text, category: extraction.claim.category, verdict: "unverified", reviewStatus: "draft",

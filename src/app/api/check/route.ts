@@ -5,7 +5,7 @@ import { checkRequest } from "@/lib/check-server";
 import { CheckError, checkMessages } from "@/lib/check-service.mjs";
 
 export const runtime = "nodejs";
-export const maxDuration = 90;
+export const maxDuration = 60;
 const noStore = { "Cache-Control": "no-store" };
 
 export async function POST(request: Request) {
@@ -26,12 +26,13 @@ export async function POST(request: Request) {
   if (!parsed.ok) {
     return NextResponse.json({ error: { code: "invalid_input", message: parsed.reason } }, { status: 400, headers: noStore });
   }
-  try { return NextResponse.json(await checkRequest(parsed.value, request.headers), { headers: { "Cache-Control": "no-store" } }); }
+  try { return NextResponse.json(await checkRequest(parsed.value, request.headers, { signal: request.signal }), { headers: { "Cache-Control": "no-store" } }); }
   catch (error) {
     const code = error instanceof CheckError ? error.code : "service_unavailable";
     const status = error instanceof CheckError ? error.status : 503;
     const message = checkMessages[code as keyof typeof checkMessages] || checkMessages.service_unavailable;
-    console.warn(`cekfakta_check_api_error: [${status}] ${code}: ${error instanceof Error ? error.message : String(error)}`);
+    const safeCode = Object.hasOwn(checkMessages, code) ? code : "service_unavailable";
+    console.warn(`cekfakta_check_api_error:${status}:${safeCode}`);
     return NextResponse.json({ error: { code, message } }, { status, headers: { "Cache-Control": "no-store",
       ...(error instanceof CheckError && error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {}) } });
   }

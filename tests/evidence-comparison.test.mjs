@@ -215,3 +215,39 @@ test("broken quote on one source downgrades only that source; skipped documents 
   assert.equal(sentDocs[0].trustedSource, true);
   assert.equal(sentDocs[0].id, big[3].id);
 });
+
+test("rejects raw URLs in comparator narrative fields, returns plain array from validateComparisons, and avoids post-expansion 32KB failure", async () => {
+  const prepared = prepareComparison(input());
+  assert.equal(Array.isArray(validateComparisons(json(), prepared)), true);
+  assert.equal("verdict" in validateComparisons(json({}), prepared), false);
+  for (const field of [
+    { summary: "Cek di https://invented.example/news untuk detail." },
+    { reason: "Menurut www.palsu.example klaim ini benar." },
+    { limitations: ["Sumber dari https://fake.example tidak dapat dibuka."] },
+  ]) {
+    assert.throws(() => validateComparisons(JSON.stringify({ comparisons: [item()], ...field }), prepared), /invalid_citations/);
+  }
+
+  const longSentence = "Kalimat verifikasi fiktif yang panjang dan unik untuk uji batas dua belas ribu karakter tanpa memicu kegagalan ekspansi kutipan. ".repeat(7).trim();
+  const fiveSources = normalizeFactCheckResponse({ claims: [{ text: claim, claimReview: Array.from({ length: 5 }, (_, i) => ({
+    url: `https://kompas.com/doc-${i}`, title: `Doc ${i}`, publisher: { name: "Kompas" },
+  })) }] }, "2026-10-24T00:00:00Z");
+  const fiveDocsInput = {
+    claim, category: "education", sources: fiveSources,
+    documents: fiveSources.map((s, i) => ({ evidenceId: s.id, sourceUrl: s.url, text: `Dokumen unik nomor ${i}. ${longSentence}`, retrievedAt: "2026-10-24T00:00:00Z" })),
+  };
+  const rawPayload = JSON.stringify({
+    verdict: "valid",
+    summary: "Ringkasan.",
+    reason: "r".repeat(7800),
+    limitations: [],
+    comparisons: fiveSources.map(s => ({
+      evidenceId: s.id, relation: "supports", coverage: "full", quoteSentenceId: 1,
+      context: { actor: "matches", time: "matches", location: "matches", event: "matches" },
+    })),
+  });
+  assert.ok(Buffer.byteLength(rawPayload) <= 32000);
+  const res = await comparator({ generate: async () => ({ text: rawPayload }) })(fiveDocsInput);
+  assert.equal(res.status, "compared");
+  assert.equal(res.comparisons.length, 5);
+});

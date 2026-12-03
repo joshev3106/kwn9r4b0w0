@@ -210,3 +210,75 @@ test("pipeline and check service enforce DB bounds on summary, reason, and limit
   await check({ inputType: "url", input: "https://example.org/artikel", category: "education" }, "client");
   assert.equal(savedLimitations.length, 8);
 });
+
+test("Tavily hydrates trusted Call 1 results before Call 2, skips Call 2 when >= 2 trusted groups exist, and requires >= 2 distinct groups", async () => {
+  const searchCalls = [];
+  const extractCalls = [];
+  const searchSkipCall2 = createTavilySearch({
+    ...options(async (url, init) => {
+      if (url.endsWith("/search")) {
+        searchCalls.push(JSON.parse(init.body));
+        return Response.json({ results: [
+          { url: "https://kompas.com/1", title: "Kompas 1", raw_content: null, published_date: "2026-01-10T00:00:00Z" },
+          { url: "https://tempo.co/2", title: "Tempo 2", raw_content: null, published_date: null },
+        ] });
+      }
+      extractCalls.push(JSON.parse(init.body));
+      return Response.json({ results: [
+        { url: "HTTPS://KOMPAS.COM/1", raw_content: quote },
+        { url: "https://tempo.co/2/", raw_content: quote },
+      ] });
+    }),
+    extractMissing: true,
+  });
+  const res1 = await searchSkipCall2(claim);
+  assert.equal(searchCalls.length, 1);
+  assert.equal(extractCalls.length, 1);
+  assert.equal(res1.documents.length, 2);
+
+  let sameDomainCalls = 0;
+  const searchSameDomain = createTavilySearch(options(async () => {
+    sameDomainCalls++;
+    if (sameDomainCalls === 1) {
+      return Response.json({ results: [
+        { url: "https://kompas.com/a", title: "Kompas A", raw_content: quote, published_date: null },
+        { url: "https://news.kompas.com/b", title: "Kompas B", raw_content: quote, published_date: null },
+      ] });
+    }
+    return Response.json({ results: [{ url: "https://tempo.co/c", title: "Tempo C", raw_content: quote, published_date: null }] });
+  }));
+  const res2 = await searchSameDomain(claim);
+  assert.equal(sameDomainCalls, 2);
+  assert.equal(res2.candidates.some(c => c.publisher === "tempo.co"), true);
+});
+
+test("loadArticle preserves Tavily published_date when article publishedAt is null", async () => {
+  const search = createTavilySearch({
+    ...options(async () => Response.json({ results: [
+      { url: "https://kompas.com/a", title: "Kompas A", raw_content: null, published_date: "2026-01-15T10:00:00Z" },
+      { url: "https://tempo.co/b", title: "Tempo B", raw_content: quote, published_date: null },
+    ] })),
+    loadArticle: async url => ({ sourceUrl: url, title: "Kompas A", text: quote, publishedAt: null }),
+  });
+  const res = await search(claim);
+  const kompas = res.candidates.find(c => c.publisher === "kompas.com");
+  assert.equal(kompas.publishedAt, "2026-01-15T10:00:00Z");
+});
+
+test("pipeline preserves gateNote when reason is 7900 chars, distinguishes partial_context, and notes dropped 80KB docs", async () => {
+  const source = normalizeWebResults({ results: [{ url: "https://kompas.com/a", title: "Kompas A", raw_content: quote, published_date: null }] }, claim, timestamp)[0];
+  const pipeline = createClaimReviewPipeline({
+    extract: async () => ({ status: "extracted", claim: { text: claim, category: "education" } }),
+    webSearch: async () => ({ status: "available", candidates: [source], documents: [{ evidenceId: source.id, sourceUrl: source.url, text: quote, retrievedAt: timestamp }] }),
+    compare: async () => ({
+      status: "compared", verdict: "valid", summary: "Ringkasan.", reason: "a".repeat(7900),
+      limitations: [], droppedDocumentCount: 1,
+      comparisons: [{ evidenceId: source.id, relation: "supports", coverage: "partial", quote, context: { actor: "matches", time: "differs", location: "matches", event: "matches" }, provenance: { span: { start: 0, end: quote.length }, documentHash: source.contentHash } }],
+    }),
+  });
+  const res = await pipeline({}, { reserveWebSearch: async () => true });
+  assert.equal(res.assessment.reasonCode, "partial_context");
+  assert.ok(res.draft.reason.length <= 7900);
+  assert.match(res.draft.reason, /pelaku, waktu, lokasi, angka, dan konteks/);
+  assert.equal(res.draft.limitations.some(l => l.includes("melampaui batas ukuran")), true);
+});

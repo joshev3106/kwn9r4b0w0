@@ -2,7 +2,8 @@ import { authorize, fail, json, readDocument } from "@/lib/reports/http";
 import { categories } from "@/lib/reports/validation.mjs";
 import { checkAdminRequest } from "@/lib/check-server";
 import { CheckError, checkMessages } from "@/lib/check-service.mjs";
-export const maxDuration = 90;
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   const auth = await authorize(request, true);
@@ -14,7 +15,7 @@ export async function POST(request: Request) {
     || typeof body.text !== "string" || body.text.trim().length < 20 || body.text.length > 5000
     || typeof body.category !== "string" || !Object.hasOwn(categories, body.category)) return fail(400, "invalid_input", "Isi teks 20–5000 karakter dan kategori yang tersedia.");
   try {
-    const result = await checkAdminRequest({ inputType: "text", input: body.text, category: body.category }, auth.access.user.id);
+    const result = await checkAdminRequest({ inputType: "text", input: body.text, category: body.category }, auth.access.user.id, { signal: request.signal });
     return json({ report: { id: result.id } }, 201);
   } catch (error) {
     const code = error instanceof CheckError ? error.code : "service_unavailable";

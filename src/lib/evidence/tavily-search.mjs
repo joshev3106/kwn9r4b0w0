@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { safeSourceUrl } from "../reports/validation.mjs";
 import { parseArticleUrl } from "../ingestion/url-policy.mjs";
-import { SEARCH_INCLUDE_DOMAINS, isTrustedUrl } from "./trusted-domains.mjs";
+import { SEARCH_INCLUDE_DOMAINS, domainGroup, isTrustedUrl } from "./trusted-domains.mjs";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
 const iso = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
@@ -69,6 +69,16 @@ function boundedSourceText(raw, claim, query) {
   return raw.slice(start, end).trim();
 }
 
+function extractMatchKey(rawUrl) {
+  const normalized = normalizeCandidateUrl(rawUrl);
+  if (!normalized) return null;
+  const parsed = new URL(normalized);
+  if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/")) {
+    parsed.pathname = parsed.pathname.slice(0, -1);
+  }
+  return parsed.href;
+}
+
 function normalizeCandidateUrl(rawUrl) {
   const safe = safeSourceUrl(rawUrl);
   if (!safe) return null;
@@ -95,14 +105,59 @@ export function normalizeWebResults(payload, claim, retrievedAt, query = claim) 
   return [...sources.values()].sort((a, b) => Number(isTrustedUrl(b.url)) - Number(isTrustedUrl(a.url)));
 }
 
+const hasRawContent = item => typeof item?.raw_content === "string" && item.raw_content.trim().length >= 20;
+
+function createLinkedTimeoutSignal(timeoutMs, parentSignal) {
+  const controller = new AbortController();
+  if (parentSignal?.aborted) {
+    controller.abort();
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const onParentAbort = () => controller.abort();
+  parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
+
+function trustedGroupCount(items, requireContent) {
+  const groups = new Set();
+  for (const item of items) {
+    const url = normalizeCandidateUrl(item?.url);
+    if (!url || !isTrustedUrl(url)) continue;
+    if (requireContent && !hasRawContent(item)) continue;
+    const group = domainGroup(url);
+    if (group) groups.add(group);
+  }
+  return groups.size;
+}
+
+function mergeByUrl(items) {
+  const byUrl = new Map();
+  for (const item of items) {
+    const url = normalizeCandidateUrl(item?.url);
+    if (!url) continue;
+    const existing = byUrl.get(url);
+    if (!existing) byUrl.set(url, { ...item, url });
+    else if (hasRawContent(item) && !hasRawContent(existing)) {
+      byUrl.set(url, { ...existing, ...item, url });
+    }
+  }
+  return [...byUrl.values()];
+}
+
 /** Fixed provider endpoint. No direct fetch of returned URLs or snippet-as-proof.
- * @param {{enabled?: boolean, apiKey?: string, fetchImpl?: typeof fetch, now?: () => Date, loadArticle?: (url: string) => Promise<any>, extractMissing?: boolean}} [options] */
-export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch, now = () => new Date(), loadArticle, extractMissing = false } = {}) {
-  async function searchOnce(body) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+ * @param {{enabled?: boolean, apiKey?: string, fetchImpl?: typeof fetch, now?: () => Date, loadArticle?: (url: string, options?: {signal?: AbortSignal, timeoutMs?: number}) => Promise<any>, extractMissing?: boolean, maxTotalMs?: number}} [options] */
+export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch, now = () => new Date(), loadArticle, extractMissing = false, maxTotalMs = 16000 } = {}) {
+  async function searchOnce(body, stepTimeoutMs, parentSignal) {
+    const step = createLinkedTimeoutSignal(Math.min(8000, stepTimeoutMs), parentSignal);
     try {
-      const response = await fetchImpl("https://api.tavily.com/search", { method: "POST", redirect: "error", signal: controller.signal,
+      const response = await fetchImpl("https://api.tavily.com/search", { method: "POST", redirect: "error", signal: step.signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body) });
       if ([429, 432].includes(response.status)) return { ok: false, status: "rate_limited", results: [] };
@@ -111,80 +166,108 @@ export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch,
       if (!payload || !Array.isArray(payload.results) || payload.results.length > 20) return { ok: false, status: "unavailable", results: [] };
       return { ok: true, results: payload.results };
     } catch { return { ok: false, status: "unavailable", results: [] }; }
-    finally { clearTimeout(timer); }
+    finally { step.cleanup(); }
   }
 
-  return async function search(claim, query = claim) {
+  return async function search(claim, query = claim, options = {}) {
     const fail = status => ({ status, candidates: [], documents: [] });
     if (!enabled) return fail("disabled");
     if (!apiKey) return fail("not_configured");
     if (typeof claim !== "string" || claim.trim().length < 20 || claim.length > 1000) return fail("invalid_input");
     if (typeof query !== "string" || query.trim().length < 10 || query.length > 1000) return fail("invalid_input");
+    const searchDeadline = Math.min(now().getTime() + maxTotalMs, Number.isFinite(options?.deadlineAt) ? options.deadlineAt : Infinity);
+    const remainingMs = () => Math.floor(searchDeadline - now().getTime());
+    if (options?.signal?.aborted || remainingMs() <= 1000) return fail("unavailable");
+
+    async function hydrateMissing(items, attemptedUrls, onlyTrusted = false) {
+      let current = items;
+      if (extractMissing && !options?.signal?.aborted && remainingMs() > 1500) {
+        const urls = [];
+        for (const result of current) {
+          if (hasRawContent(result)) continue;
+          const url = normalizeCandidateUrl(result?.url);
+          if (!url || attemptedUrls.has(url) || (onlyTrusted && !isTrustedUrl(url))) continue;
+          urls.push(url);
+        }
+        if (urls.length) {
+          const step = createLinkedTimeoutSignal(Math.min(8000, remainingMs()), options?.signal);
+          try {
+            const extracted = await providerJson(await fetchImpl("https://api.tavily.com/extract", { method: "POST", redirect: "error", signal: step.signal,
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+              body: JSON.stringify({ urls, extract_depth: "basic", format: "text", include_images: false, include_usage: true, timeout: 5 }) }));
+            if (Array.isArray(extracted?.results) && extracted.results.length <= 5) {
+              const requestedKeys = new Set(urls.map(extractMatchKey).filter(Boolean));
+              const byKey = new Map();
+              for (const item of extracted.results) {
+                const key = extractMatchKey(item?.url);
+                if (key && requestedKeys.has(key) && typeof item?.raw_content === "string") {
+                  byKey.set(key, item.raw_content);
+                }
+              }
+              current = current.map(result => {
+                const key = extractMatchKey(result?.url);
+                const rawContent = key ? byKey.get(key) : undefined;
+                return typeof rawContent === "string" ? { ...result, raw_content: rawContent } : result;
+              });
+            }
+          } catch { /* Preserve metadata and attempt only the reviewed safe client. */ }
+          finally { step.cleanup(); }
+        }
+      }
+      if (loadArticle && !options?.signal?.aborted && remainingMs() > 1500) {
+        const stepTimeout = Math.min(8000, remainingMs());
+        const step = createLinkedTimeoutSignal(stepTimeout, options?.signal);
+        try {
+          current = await Promise.all(current.map(async result => {
+            if (hasRawContent(result)) return result;
+            const normalized = normalizeCandidateUrl(result?.url);
+            if (!normalized || attemptedUrls.has(normalized) || (onlyTrusted && !isTrustedUrl(normalized))) return result;
+            attemptedUrls.add(normalized);
+            try {
+              const article = await loadArticle(normalized, { signal: step.signal, timeoutMs: stepTimeout });
+              return { ...result, url: article.sourceUrl, title: article.title || result.title, raw_content: article.text,
+                published_date: article.publishedAt ?? result.published_date ?? null };
+            } catch { return result; }
+          }));
+        } finally { step.cleanup(); }
+      }
+      if (extractMissing && !loadArticle) {
+        for (const result of current) {
+          const normalized = normalizeCandidateUrl(result?.url);
+          if (normalized && (!onlyTrusted || isTrustedUrl(normalized))) attemptedUrls.add(normalized);
+        }
+      }
+      return current;
+    }
+
     try {
       const boundedQuery = query.length <= 400 ? query : `${query.slice(0, 210)} ${query.slice(-180)}`;
       const baseBody = { query: boundedQuery, topic: "general", search_depth: "basic", max_results: 5,
         include_raw_content: "text", include_answer: false, include_images: false, auto_parameters: false, include_usage: true };
-      const first = await searchOnce({ ...baseBody, include_domains: SEARCH_INCLUDE_DOMAINS.slice(0, 300) });
+      const first = await searchOnce({ ...baseBody, include_domains: SEARCH_INCLUDE_DOMAINS.slice(0, 300) }, remainingMs(), options?.signal);
       if (!first.ok) return fail(first.status);
 
-      const trustedWithContent = new Set();
-      for (const item of first.results) {
-        const url = normalizeCandidateUrl(item?.url);
-        if (url && isTrustedUrl(url) && typeof item?.raw_content === "string" && item.raw_content.trim().length >= 20) {
-          trustedWithContent.add(url);
-        }
+      let firstItems = mergeByUrl(first.results);
+      const attemptedUrls = new Set();
+      if (trustedGroupCount(firstItems, true) < 2 && trustedGroupCount(firstItems, false) >= 2 && (extractMissing || loadArticle)) {
+        firstItems = await hydrateMissing(firstItems, attemptedUrls, true);
       }
 
-      let combined = [...first.results];
-      if (trustedWithContent.size < 2) {
-        const second = await searchOnce(baseBody);
+      let combined = [...firstItems];
+      if (trustedGroupCount(firstItems, true) < 2 && !options?.signal?.aborted && remainingMs() > 1500) {
+        const second = await searchOnce(baseBody, remainingMs(), options?.signal);
         if (!second.ok) {
-          if (first.results.length === 0) return fail(second.status);
+          if (firstItems.length === 0) return fail(second.status);
         } else {
-          combined = [...first.results, ...second.results];
+          combined = [...firstItems, ...second.results];
         }
       }
 
-      const byUrl = new Map();
-      for (const item of combined) {
-        const url = normalizeCandidateUrl(item?.url);
-        if (!url) continue;
-        const hasContent = typeof item?.raw_content === "string" && item.raw_content.trim().length >= 20;
-        const existing = byUrl.get(url);
-        if (!existing) byUrl.set(url, { ...item, url });
-        else if (hasContent && !(typeof existing.raw_content === "string" && existing.raw_content.trim().length >= 20)) {
-          byUrl.set(url, { ...existing, ...item, url });
-        }
-      }
-      let merged = [...byUrl.values()]
+      let merged = mergeByUrl(combined)
         .sort((a, b) => Number(isTrustedUrl(b.url)) - Number(isTrustedUrl(a.url)))
         .slice(0, 5);
+      merged = await hydrateMissing(merged, attemptedUrls, false);
 
-      if (extractMissing) {
-        const urls = merged.filter(result => !(typeof result?.raw_content === "string" && result.raw_content.trim().length >= 20))
-          .flatMap(result => { try { return [parseArticleUrl(result.url).href]; } catch { return []; } });
-        if (urls.length) {
-          try {
-            const extracted = await providerJson(await fetchImpl("https://api.tavily.com/extract", { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-              body: JSON.stringify({ urls, extract_depth: "basic", format: "text", include_images: false, include_usage: true, timeout: 5 }) }));
-            if (Array.isArray(extracted?.results) && extracted.results.length <= 5) {
-              merged = merged.map(result => { const match = extracted.results.find(item => item.url === result.url && urls.includes(item.url));
-                return typeof match?.raw_content === "string" ? { ...result, raw_content: match.raw_content } : result; });
-            }
-          } catch { /* Preserve metadata and attempt only the reviewed safe client. */ }
-        }
-      }
-      if (loadArticle) {
-        merged = await Promise.all(merged.map(async result => {
-          if (typeof result?.raw_content === "string" && result.raw_content.trim().length >= 20) return result;
-          try {
-            const url = parseArticleUrl(result?.url).href;
-            const article = await loadArticle(url);
-            return { ...result, url: article.sourceUrl, title: article.title || result.title, raw_content: article.text, published_date: article.publishedAt };
-          } catch { return result; }
-        }));
-      }
       const candidates = normalizeWebResults({ results: merged }, claim, now().toISOString(), query);
       return { status: candidates.length ? "available" : "no_candidates", candidates,
         documents: candidates.filter(source => source.documentText).map(source => ({ evidenceId: source.id,

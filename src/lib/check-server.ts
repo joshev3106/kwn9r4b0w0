@@ -3,6 +3,7 @@ import { createCheckService, requestSubject } from "./check-service.mjs";
 import { createWorkerClient } from "./supabase/worker";
 import { createClaimReviewPipeline } from "./analysis/claim-pipeline.mjs";
 import { extractCandidateClaim, compareClaimWithEvidence } from "./analysis/server";
+import { parseGeminiKeys } from "./analysis/gemini-keys.mjs";
 import { createTavilySearch } from "./evidence/tavily-search.mjs";
 import { retrieveSubmittedArticle } from "./ingestion/server";
 
@@ -10,7 +11,7 @@ const webEnabled = process.env.WEB_SEARCH_ENABLED === "true";
 const enabled = process.env.PUBLIC_CHECK_ENABLED === "true"
   && process.env.GEMINI_ANALYSIS_ENABLED === "true"
   && webEnabled
-  && Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_MODEL && process.env.TAVILY_API_KEY);
+  && Boolean(parseGeminiKeys(process.env).length && process.env.GEMINI_MODEL && process.env.TAVILY_API_KEY);
 const reviewPipeline = createClaimReviewPipeline({
   extract: extractCandidateClaim,
   compare: compareClaimWithEvidence,
@@ -32,8 +33,23 @@ const review: typeof reviewPipeline = async (...args) => {
   }
   return result;
 };
-const check = createCheckService({ client: createWorkerClient(), review, retrieveArticle: retrieveSubmittedArticle,
-  secret: process.env.CHECK_HASH_SECRET, model: process.env.GEMINI_MODEL, scope: process.env.CHECK_BUDGET_NAMESPACE || "public-v1",
-  enabled, urlEnabled: process.env.PUBLIC_URL_CHECK_ENABLED === "true", policy: "check-v4-tavily-wrapper" });
-export const checkRequest = (payload: unknown, headers: Headers) => check(payload, requestSubject(headers, process.env.CHECK_TRUSTED_IP_HEADER));
-export const checkAdminRequest = (payload: unknown, userId: string) => check(payload, `admin:${userId}`);
+const sharedClient = createWorkerClient();
+const baseScope = (process.env.CHECK_BUDGET_NAMESPACE || "public-v1").slice(0, 58);
+const adminScope = `${baseScope}-admin`;
+const commonCheckConfig = {
+  client: sharedClient,
+  review,
+  retrieveArticle: retrieveSubmittedArticle,
+  secret: process.env.CHECK_HASH_SECRET,
+  model: process.env.GEMINI_MODEL,
+  enabled,
+  policy: "check-v4-tavily-wrapper",
+  requestBudgetMs: 50000,
+};
+const publicCheck = createCheckService({ ...commonCheckConfig, scope: baseScope, urlEnabled: process.env.PUBLIC_URL_CHECK_ENABLED === "true" });
+const adminCheck = createCheckService({ ...commonCheckConfig, scope: adminScope, urlEnabled: false });
+
+export const checkRequest = (payload: unknown, headers: Headers, options?: { signal?: AbortSignal }) =>
+  publicCheck(payload, requestSubject(headers, process.env.CHECK_TRUSTED_IP_HEADER), options);
+export const checkAdminRequest = (payload: unknown, userId: string, options?: { signal?: AbortSignal }) =>
+  adminCheck(payload, `admin:${userId}`, options);

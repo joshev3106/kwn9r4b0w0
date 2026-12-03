@@ -42,8 +42,8 @@ function failure(result) {
 /** All external effects follow a shared DB reservation. No public write client.
  * URL retrieval uses only the reviewed safe-fetch module supplied by the server.
  */
-export function createCheckService({ client, review, retrieveArticle, secret, model, scope = "public-v1", enabled = false, urlEnabled = false, policy = "check-v1" }) {
-  return async function check(payload, subject) {
+export function createCheckService({ client, review, retrieveArticle, secret, model, scope = "public-v1", enabled = false, urlEnabled = false, policy = "check-v1", requestBudgetMs = 50000, now = () => Date.now() }) {
+  return async function check(payload, subject, { signal } = {}) {
     const parsed = parseCheckInput(payload);
     if (!parsed.ok) throw new CheckError("invalid_input", 400);
     if (!enabled || !client || typeof review !== "function") throw new CheckError("service_unavailable");
@@ -52,7 +52,7 @@ export function createCheckService({ client, review, retrieveArticle, secret, mo
       if (!urlEnabled) throw new CheckError("url_disabled", 422);
       try { input.input = parseArticleUrl(input.input).href; } catch { throw new CheckError("fetch_blocked", 422); }
     }
-    const hashes = checkHashes(input, subject, secret, model, new Date(), policy);
+    const hashes = checkHashes(input, subject, secret, model, new Date(now()), policy);
     let reservation;
     try {
       const { data, error } = await client.rpc("reserve_check", { p_scope: scope, p_key: hashes.key, p_subject: hashes.subject, p_url: input.inputType === "url" });
@@ -65,13 +65,25 @@ export function createCheckService({ client, review, retrieveArticle, secret, mo
       if (!Object.hasOwn(statuses, reservation.status)) throw new CheckError("service_unavailable");
       throw new CheckError(reservation.status, statuses[reservation.status], reservation.retryAfter);
     }
+    const workDeadlineAt = now() + Math.max(1000, requestBudgetMs - 3000);
+    const workController = new AbortController();
+    const onParentAbort = () => workController.abort();
+    if (signal?.aborted) workController.abort();
+    else signal?.addEventListener("abort", onParentAbort, { once: true });
+    const workTimer = setTimeout(() => workController.abort(), Math.max(1, workDeadlineAt - now()));
     try {
+      if (workController.signal.aborted) throw new CheckError("analysis_unavailable");
       let text = input.input;
       let submittedUrl = null;
       let truncated = false;
       if (input.inputType === "url") {
         let article;
-        try { article = await retrieveArticle(input.input); }
+        try {
+          article = await retrieveArticle(input.input, {
+            signal: workController.signal,
+            timeoutMs: Math.min(8000, Math.max(1, workDeadlineAt - now())),
+          });
+        }
         catch (error) { throw new CheckError(error?.code === "fetch_blocked" ? "fetch_blocked" : "source_unavailable", 422); }
         text = article.text;
         truncated = article.truncated;
@@ -80,10 +92,14 @@ export function createCheckService({ client, review, retrieveArticle, secret, mo
         const finalUrl = new URL(article.sourceUrl);
         submittedUrl = `${finalUrl.origin}${finalUrl.pathname}`;
       }
-      const result = await review({ text, category: input.category }, { reserveWebSearch: async () => {
-        const { data, error } = await client.rpc("reserve_web_search", { p_scope: scope, p_key: hashes.key, p_token: reservation.token });
-        return !error && data === true;
-      } });
+      const result = await review({ text, category: input.category }, {
+        signal: workController.signal,
+        deadlineAt: workDeadlineAt,
+        reserveWebSearch: async () => {
+          const { data, error } = await client.rpc("reserve_web_search", { p_scope: scope, p_key: hashes.key, p_token: reservation.token });
+          return !error && data === true;
+        },
+      });
       if (!result?.draft) throw failure(result);
       const document = buildAnalysisDocument(result);
       const limitations = [...result.draft.limitations];
@@ -94,11 +110,15 @@ export function createCheckService({ client, review, retrieveArticle, secret, mo
       if (error || data?.mode !== "analysis" || data.verdict !== document.assessment.verdict || data.reviewStatus !== "draft") throw new CheckError("service_unavailable");
       return { ...data, cached: false };
     } catch (error) {
-      console.warn("cekfakta_check_service_error:", error instanceof Error ? error.message : error);
+      const code = error instanceof CheckError && Object.hasOwn(checkMessages, error.code) ? error.code : "unexpected_error";
+      console.warn(`cekfakta_check_service_error:${code}`);
       // Release only this lease. A delayed request cannot cancel a newer worker.
       try { await client.rpc("fail_check", { p_scope: scope, p_key: hashes.key, p_token: reservation.token }); } catch { /* Bounded lease expires if DB unavailable. */ }
       if (error instanceof CheckError) throw error;
       throw new CheckError("analysis_unavailable");
+    } finally {
+      clearTimeout(workTimer);
+      signal?.removeEventListener("abort", onParentAbort);
     }
   };
 }

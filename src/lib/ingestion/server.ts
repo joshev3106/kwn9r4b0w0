@@ -4,6 +4,6 @@ import { extractArticleText } from "./article-text.mjs";
 
 const fetchArticle = createArticleFetcher();
 // The check service calls this only after shared DB rate/budget reservation.
-export async function retrieveSubmittedArticle(url: string) {
-  return extractArticleText(await fetchArticle(url));
+export async function retrieveSubmittedArticle(url: string, options?: { signal?: AbortSignal; timeoutMs?: number }) {
+  return extractArticleText(await fetchArticle(url, options));
 }

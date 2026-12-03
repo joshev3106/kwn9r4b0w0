@@ -60,3 +60,30 @@ test("JSON reader enforces bytes/deadline even without Content-Length and reject
   const stalled=new ReadableStream({start(){}});
   await assert.rejects(readBoundedJson({body:stalled},{timeoutMs:10}),error=>error.code==="request_timeout");
 });
+
+test("service logs only fixed error labels without raw exception messages, rejects 21-char bullets as 400, and propagates abort/deadline",async()=>{
+  const warnings=[];
+  const origWarn=console.warn;
+  console.warn=(...args)=>warnings.push(args.join(" "));
+  try{
+    const errSvc=service({review:async()=>{throw new Error("PRIVATE_SECRET_DB_DETAIL");}});
+    await assert.rejects(errSvc.run(input,"client"),error=>error.code==="analysis_unavailable");
+    assert.equal(warnings.some(w=>w.includes("PRIVATE_SECRET_DB_DETAIL")),false);
+    assert.equal(warnings.includes("cekfakta_check_service_error:unexpected_error"),true);
+  }finally{console.warn=origWarn;}
+
+  const bulletSvc=service();
+  await assert.rejects(bulletSvc.run({...input,input:"- 1234567890123456789"},"client"),error=>error.status===400&&error.code==="invalid_input");
+  assert.equal(bulletSvc.calls.length,0);
+
+  const controller=new AbortController();
+  const abortSvc=service({review:async(_inp,ctx)=>{
+    assert.ok(ctx.signal);
+    assert.equal(Number.isFinite(ctx.deadlineAt),true);
+    controller.abort();
+    assert.equal(ctx.signal.aborted,true);
+    return {status:"model_timeout",draft:null};
+  }});
+  await assert.rejects(abortSvc.run(input,"client",{signal:controller.signal}),error=>error.code==="analysis_unavailable");
+  assert.deepEqual(abortSvc.calls.map(c=>c.name),["reserve_check","fail_check"]);
+});

@@ -14,7 +14,7 @@ Dokumen ini berisi langkah demi langkah untuk memigrasikan skema database `supab
 
 ---
 
-## 2. Jalankan Migrasi Database (`0001` – `0008`)
+## 2. Jalankan Migrasi Database (`0001` – `0009`)
 
 Pilih **salah satu** dari dua cara di bawah ini.
 
@@ -38,11 +38,11 @@ Jalankan dari terminal PowerShell di root folder proyek:
    ```powershell
    npx.cmd supabase db push
    ```
-   CLI otomatis menjalankan `0001` hingga `0008` sesuai urutan dan mencatat histori migrasi.
+   CLI otomatis menjalankan `0001` hingga `0009` sesuai urutan dan mencatat histori migrasi.
 
 ### Cara 2 — Manual via SQL Editor (Tanpa CLI)
 
-Buka **Supabase Dashboard → SQL Editor → New query**, lalu copy-paste isi masing-masing file berikut dan klik **Run** satu per satu **wajib berurutan dari `0001` sampai `0008`**:
+Buka **Supabase Dashboard → SQL Editor → New query**, lalu copy-paste isi masing-masing file berikut dan klik **Run** satu per satu **wajib berurutan dari `0001` sampai `0009`**:
 
 1. `supabase/migrations/0001_schema.sql` — Tabel inti (`reports`, `report_sources`, `report_private`, `admin_users`, `report_audit`) dan RLS dasar.
 2. `supabase/migrations/0002_access_hardening.sql` — Penguatan RLS, trigger audit, serta izin role.
@@ -52,6 +52,7 @@ Buka **Supabase Dashboard → SQL Editor → New query**, lalu copy-paste isi ma
 6. `supabase/migrations/0006_web_evidence.sql` — Kolom kutipan web (`excerpt`, `quote_start`, `quote_end`, `content_hash`) dan RPC `reserve_web_search`.
 7. `supabase/migrations/0007_web_credit_budget.sql` — Pembaruan batas budget kredit pencarian web.
 8. `supabase/migrations/0008_automated_assessment.sql` — Kolom `automated_assessment` di `report_private` dan pembaruan RPC `complete_check`.
+9. `supabase/migrations/0009_orchestration_hardening.sql` — Sinkronisasi grup domain multi-label Indonesia (`private.domain_group` + alias `kompas.id`), penghapusan bucket `factcheck-day`, penyelarasan `web-search-day` ke 60 kredit/hari (3/cek), dan `lease_until = 70 seconds`.
 
 > Pastikan setiap eksekusi berakhir dengan `Success. No rows returned` sebelum menjalankan file berikutnya.
 
@@ -100,6 +101,9 @@ SUPABASE_SERVICE_ROLE_KEY=<service_role_secret_key>
 
 # Gemini & Tavily (Server-only)
 GEMINI_API_KEY=<gemini_api_key>
+# Opsional: key cadangan jika key utama terkena rate limit (429) atau gangguan provider
+GEMINI_API_KEY_2=
+GEMINI_API_KEY_3=
 GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_ANALYSIS_ENABLED=true
 TAVILY_API_KEY=<tavily_api_key>

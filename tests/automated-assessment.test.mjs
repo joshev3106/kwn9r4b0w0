@@ -63,7 +63,7 @@ test("client accepts all three automated labels with quotes, rejects fabricated 
   for (const verdict of ["valid", "hoax", "unverified"]) assert.equal(parseCheckResult({ ...body, verdict }).verdict, verdict);
   for (const mutation of [{ reviewStatus: "published" }, { assessmentType: "approved" }, { analysisAvailable: false }, { sources: [] }, { sources: body.sources.map(source => ({ ...source, kind: "web_search_metadata" })) }]) assert.equal(parseCheckResult({ ...body, ...mutation }), null);
 });
-test("trusted-domain gate blocks untrusted sources, allows 2 trusted groups in full wrapper, and preserves 2-label co.id DB consistency", () => {
+test("trusted-domain gate blocks untrusted/curated-out domains and enforces multi-label Indonesian SLD + kompas alias grouping", () => {
   const untrusted = fixture("supports", claim, ["https://a.blogspot.com/1", "https://example.org/2"]);
   assert.equal(assessEvidence(untrusted).verdict, "unverified");
   assert.equal(assessEvidence(untrusted).reasonCode, "insufficient_sources");
@@ -76,15 +76,96 @@ test("trusted-domain gate blocks untrusted sources, allows 2 trusted groups in f
   trustedWrapper.comparison.reason = "Didukung dua media terverifikasi Dewan Pers.";
   assert.equal(assessEvidence(trustedWrapper).verdict, "valid");
 
-  for (const sameTwoLabel of [
+  for (const distinctPair of [
     ["https://republika.co.id/a", "https://katadata.co.id/b"],
-    ["https://tempo.co.id/a", "https://kompas.co.id/b"],
+    ["https://kemdikbud.go.id/a", "https://kemenkes.go.id/b"],
+    ["https://ugm.ac.id/a", "https://ui.ac.id/b"],
   ]) {
-    const legacy = fixture("supports", claim, sameTwoLabel);
+    const legacy = fixture("supports", claim, distinctPair);
+    assert.equal(assessEvidence(legacy).verdict, "valid");
+    legacy.comparison.verdict = "valid";
+    assert.equal(assessEvidence(legacy).verdict, "valid");
+  }
+
+  for (const sameGroupOrRemoved of [
+    ["https://kompas.com/a", "https://www.kompas.id/b"],
+    ["https://news.republika.co.id/a", "https://republika.co.id/b"],
+    ["https://kemdikbud.go.id/a", "https://pusdatin.kemdikbud.go.id/b"],
+    ["https://sman1.sch.id/a", "https://desa1.desa.id/b"],
+    ["https://kumparan.com/a", "https://kompas.com/b"],
+  ]) {
+    const legacy = fixture("supports", claim, sameGroupOrRemoved);
     assert.equal(assessEvidence(legacy).verdict, "unverified");
     assert.equal(assessEvidence(legacy).reasonCode, "insufficient_sources");
     legacy.comparison.verdict = "valid";
     assert.equal(assessEvidence(legacy).verdict, "unverified");
     assert.equal(assessEvidence(legacy).reasonCode, "insufficient_sources");
   }
+});
+
+test("full wrapper strictly enforces context, coverage, years, quantities, conflicts, forged IDs, and safe reason", () => {
+  const partialOne = fixture();
+  partialOne.comparison.verdict = "valid";
+  partialOne.comparison.comparisons[0].coverage = "partial";
+  assert.equal(assessEvidence(partialOne).verdict, "unverified");
+  assert.equal(assessEvidence(partialOne).reasonCode, "insufficient_sources");
+
+  const partialAll = fixture();
+  partialAll.comparison.verdict = "valid";
+  partialAll.comparison.comparisons = partialAll.comparison.comparisons.map(item => ({ ...item, coverage: "partial" }));
+  assert.equal(assessEvidence(partialAll).verdict, "unverified");
+  assert.equal(assessEvidence(partialAll).reasonCode, "partial_context");
+
+  for (const ctxVal of ["differs", "unknown"]) {
+    const badCtx = fixture();
+    badCtx.comparison.verdict = "valid";
+    badCtx.comparison.comparisons = badCtx.comparison.comparisons.map(item => ({ ...item, context: { ...item.context, time: ctxVal } }));
+    assert.equal(assessEvidence(badCtx).verdict, "unverified");
+    assert.equal(assessEvidence(badCtx).reasonCode, "partial_context");
+  }
+
+  const wrongYear = fixture("supports", claim.replace("2025", "2024"));
+  wrongYear.comparison.verdict = "valid";
+  assert.equal(assessEvidence(wrongYear).verdict, "unverified");
+  assert.equal(assessEvidence(wrongYear).reasonCode, "partial_context");
+
+  const wrongQty = fixture("supports", claim.replace("42", "99"));
+  wrongQty.comparison.verdict = "valid";
+  assert.equal(assessEvidence(wrongQty).verdict, "unverified");
+  assert.equal(assessEvidence(wrongQty).reasonCode, "partial_context");
+
+  const conflict = fixture("supports", claim, ["https://kompas.com/a", "https://tempo.co/b", "https://antaranews.com/c"]);
+  conflict.comparison.verdict = "valid";
+  conflict.comparison.comparisons[2].relation = "contradicts";
+  conflict.comparison.comparisons[2].coverage = "partial";
+  assert.equal(assessEvidence(conflict).verdict, "unverified");
+  assert.equal(assessEvidence(conflict).reasonCode, "conflicting_evidence");
+
+  const forgedId = fixture();
+  forgedId.comparison.verdict = "valid";
+  forgedId.comparison.comparisons.push({ ...forgedId.comparison.comparisons[0], evidenceId: "forged-unknown-id" });
+  assert.equal(assessEvidence(forgedId).verdict, "unverified");
+  assert.equal(assessEvidence(forgedId).reasonCode, "partial_context");
+
+  const dupId = fixture();
+  dupId.comparison.verdict = "valid";
+  dupId.comparison.comparisons[1].evidenceId = dupId.comparison.comparisons[0].evidenceId;
+  assert.equal(assessEvidence(dupId).verdict, "unverified");
+  assert.equal(assessEvidence(dupId).reasonCode, "partial_context");
+
+  const modelTightens = fixture();
+  modelTightens.comparison.verdict = "unverified";
+  assert.equal(assessEvidence(modelTightens).verdict, "unverified");
+
+  const modelDisagrees = fixture();
+  modelDisagrees.comparison.verdict = "hoax";
+  assert.equal(assessEvidence(modelDisagrees).verdict, "unverified");
+  assert.equal(assessEvidence(modelDisagrees).reasonCode, "partial_context");
+
+  const urlInReason = fixture();
+  urlInReason.comparison.verdict = "valid";
+  urlInReason.comparison.reason = "Lihat https://fake-url.example/laporan untuk bukti.";
+  const res = assessEvidence(urlInReason);
+  assert.equal(res.verdict, "valid");
+  assert.equal(res.reason.includes("https://"), false);
 });

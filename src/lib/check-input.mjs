@@ -1,3 +1,5 @@
+import { normalizeClaimText } from "./text-utils.mjs";
+
 /** Shared input shape validation; network, quota and persistence live on the server.
  * This does NOT fetch URLs or determine whether a claim is true/false.
  * NEVER treat URL syntax screening here as full SSRF protection.
@@ -23,7 +25,7 @@ export function parseCheckInput(payload) {
   }
   const input = obj.input.trim();
   if (obj.inputType === "text") {
-    if (input.length < 20 || input.length > 5000) {
+    if (input.length < 20 || input.length > 5000 || normalizeClaimText(input).length < 20) {
       return { ok: false, reason: "Teks berita harus 20–5.000 karakter." };
     }
   } else {

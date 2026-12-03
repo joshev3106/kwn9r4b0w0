@@ -54,7 +54,7 @@ export function CheckForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.value),
-        signal: AbortSignal.timeout(95000),
+        signal: AbortSignal.timeout(65000),
       });
       const body = await response.json();
       if (!response.ok) {
