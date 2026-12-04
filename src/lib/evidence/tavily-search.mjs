@@ -178,10 +178,11 @@ export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch,
     const searchDeadline = Math.min(now().getTime() + maxTotalMs, Number.isFinite(options?.deadlineAt) ? options.deadlineAt : Infinity);
     const remainingMs = () => Math.floor(searchDeadline - now().getTime());
     if (options?.signal?.aborted || remainingMs() <= 1000) return fail("unavailable");
+    let extractCalled = false;
 
     async function hydrateMissing(items, attemptedUrls, onlyTrusted = false) {
       let current = items;
-      if (extractMissing && !options?.signal?.aborted && remainingMs() > 1500) {
+      if (extractMissing && !extractCalled && !options?.signal?.aborted && remainingMs() > 1500) {
         const urls = [];
         for (const result of current) {
           if (hasRawContent(result)) continue;
@@ -190,6 +191,7 @@ export function createTavilySearch({ enabled = false, apiKey, fetchImpl = fetch,
           urls.push(url);
         }
         if (urls.length) {
+          extractCalled = true;
           const step = createLinkedTimeoutSignal(Math.min(8000, remainingMs()), options?.signal);
           try {
             const extracted = await providerJson(await fetchImpl("https://api.tavily.com/extract", { method: "POST", redirect: "error", signal: step.signal,

@@ -17,7 +17,7 @@ function getCooldown(state, idx) {
 function isTransientNetworkError(error, signal) {
   if (!error || typeof error !== "object" || typeof error.status === "number") return false;
   if (signal?.aborted || error.name === "AbortError") return false;
-  if (error instanceof TypeError) return true;
+  if (error instanceof TypeError && /fetch|network|socket/i.test(String(error.message || ""))) return true;
   const code = error.code ?? error.cause?.code;
   if (typeof code === "string" && TRANSIENT_NETWORK_CODES.has(code)) return true;
   return /fetch failed|network|socket|econnreset|etimedout/i.test(String(error.message || ""));
@@ -148,10 +148,10 @@ export function createKeyFailoverGenerate({
           continue;
         }
 
-        const allowRetry = candidates.length === 1 && (
+        const allowRetry = pos === candidates.length - 1 && (
           transientNet
-          || (keys.length === 1 && RETRYABLE_SINGLE_KEY.has(status))
-          || (keys.length > 1 && RETRYABLE_SINGLE_KEY.has(status) && status !== 429)
+          || (RETRYABLE_SINGLE_KEY.has(status) && status !== 429)
+          || (candidates.length === 1 && keys.length === 1 && status === 429)
         );
         if (allowRetry) {
           const retryBudget = effectiveTimeoutMs - (now() - startedAt);
@@ -159,9 +159,16 @@ export function createKeyFailoverGenerate({
           const proceeded = await wait(1500, signal);
           const retryTimeout = effectiveTimeoutMs - (now() - startedAt);
           if (!proceeded || signal?.aborted || retryTimeout <= 1000) throw error;
-          const retried = await invoke({ apiKey: keys[idx], keyIndex: idx, request, timeoutMs: retryTimeout });
-          state.delete(idx);
-          return retried;
+          try {
+            const retried = await invoke({ apiKey: keys[idx], keyIndex: idx, request, timeoutMs: retryTimeout });
+            state.delete(idx);
+            return retried;
+          } catch (retryError) {
+            const retryStatus = retryError?.status;
+            if (retryStatus === 429) state.set(idx, { until: now() + rateLimitCooldownMs, kind: "rate_limit" });
+            else if (retryStatus === 401 || retryStatus === 403) state.set(idx, { until: now() + authCooldownMs, kind: "auth" });
+            throw retryError;
+          }
         }
 
         throw error;

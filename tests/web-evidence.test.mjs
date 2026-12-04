@@ -282,3 +282,40 @@ test("pipeline preserves gateNote when reason is 7900 chars, distinguishes parti
   assert.match(res.draft.reason, /pelaku, waktu, lokasi, angka, dan konteks/);
   assert.equal(res.draft.limitations.some(l => l.includes("melampaui batas ukuran")), true);
 });
+
+test("Tavily runs /extract at most once per check (<= 3 Tavily credits) while loadArticle still hydrates Call 2 URLs", async () => {
+  const searchBodies = [];
+  const extractBodies = [];
+  const loadedUrls = [];
+  const search = createTavilySearch({
+    ...options(async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith("/search")) {
+        searchBodies.push(body);
+        if (searchBodies.length === 1) {
+          return Response.json({ results: [
+            { url: "https://kompas.com/c1", title: "Kompas C1", raw_content: null, published_date: null },
+            { url: "https://tempo.co/c1", title: "Tempo C1", raw_content: null, published_date: null },
+          ] });
+        }
+        return Response.json({ results: [
+          { url: "https://detik.com/c2", title: "Detik C2", raw_content: null, published_date: null },
+        ] });
+      }
+      extractBodies.push(body);
+      return Response.json({ results: [{ url: "https://kompas.com/c1", raw_content: quote }] });
+    }),
+    extractMissing: true,
+    loadArticle: async url => {
+      loadedUrls.push(url);
+      if (url === "https://tempo.co/c1") throw new Error("source_unavailable");
+      return { sourceUrl: url, title: "Loaded", text: quote, publishedAt: null };
+    },
+  });
+  const res = await search(claim);
+  assert.equal(searchBodies.length, 2);
+  assert.equal(extractBodies.length, 1);
+  assert.equal(searchBodies.length + extractBodies.length, 3);
+  assert.deepEqual(loadedUrls, ["https://tempo.co/c1", "https://detik.com/c2"]);
+  assert.equal(res.documents.length, 2);
+});

@@ -340,3 +340,98 @@ test("transient network errors failover without cooldown and callOptions clamps 
   assert.equal(state.size, 0);
   assert.deepEqual(timeouts, [12000, 12000]);
 });
+
+test("multi-key 503 failover across all keys waits 1500ms and retries last key once; skips retry when budget <= 5000ms", async () => {
+  const called = [];
+  const waited = [];
+  const state = createKeyFailoverState();
+  const generate = createKeyFailoverGenerate({
+    keys: ["K1", "K2"],
+    timeoutMs: 15000,
+    state,
+    wait: async ms => {
+      waited.push(ms);
+      return true;
+    },
+    invoke: async ({ apiKey }) => {
+      called.push(apiKey);
+      if (called.length <= 2) throw Object.assign(new Error("503"), { status: 503 });
+      return { text: "recovered_multi_503" };
+    },
+  });
+  assert.equal((await generate({})).text, "recovered_multi_503");
+  assert.deepEqual(called, ["K1", "K2", "K2"]);
+  assert.deepEqual(waited, [1500]);
+
+  let clock = 0;
+  const lowBudgetCalls = [];
+  const lowBudget = createKeyFailoverGenerate({
+    keys: ["K1", "K2"],
+    timeoutMs: 10000,
+    now: () => clock,
+    wait: async () => { throw new Error("must not wait"); },
+    invoke: async ({ apiKey }) => {
+      lowBudgetCalls.push(apiKey);
+      clock += 3000; // After K2 fails, 4000ms left (<= 5000ms threshold).
+      throw Object.assign(new Error("503"), { status: 503 });
+    },
+  });
+  await assert.rejects(lowBudget({}), err => err.status === 503);
+  assert.deepEqual(lowBudgetCalls, ["K1", "K2"]);
+});
+
+test("retry failure with 429 or 403 records cooldown in state", async () => {
+  let clock = 1000;
+  const state429 = createKeyFailoverState();
+  const calls429 = [];
+  const gen429 = createKeyFailoverGenerate({
+    keys: ["K1", "K2"],
+    timeoutMs: 15000,
+    state: state429,
+    now: () => clock,
+    wait: async () => true,
+    invoke: async ({ apiKey }) => {
+      calls429.push(apiKey);
+      if (calls429.length <= 2) throw Object.assign(new Error("503"), { status: 503 });
+      if (calls429.length === 3) throw Object.assign(new Error("429"), { status: 429 });
+      return { text: apiKey };
+    },
+  });
+  await assert.rejects(gen429({}), err => err.status === 429);
+  assert.equal(state429.get(1)?.kind, "rate_limit");
+  assert.equal((await gen429({})).text, "K1");
+
+  const state403 = createKeyFailoverState();
+  const calls403 = [];
+  const gen403 = createKeyFailoverGenerate({
+    keys: ["K1", "K2"],
+    timeoutMs: 15000,
+    state: state403,
+    now: () => clock,
+    wait: async () => true,
+    invoke: async ({ apiKey }) => {
+      calls403.push(apiKey);
+      if (calls403.length <= 2) throw Object.assign(new Error("503"), { status: 503 });
+      if (calls403.length === 3) throw Object.assign(new Error("403"), { status: 403 });
+      return { text: apiKey };
+    },
+  });
+  await assert.rejects(gen403({}), err => err.status === 403);
+  assert.equal(state403.get(1)?.kind, "auth");
+  assert.equal((await gen403({})).text, "K1");
+});
+
+test("non-network programming TypeError fails immediately without failover or retry", async () => {
+  const called = [];
+  const generate = createKeyFailoverGenerate({
+    keys: ["K1", "K2"],
+    timeoutMs: 15000,
+    wait: async () => { throw new Error("must not wait"); },
+    invoke: async ({ apiKey }) => {
+      called.push(apiKey);
+      throw new TypeError("Cannot read properties of undefined (reading 'text')");
+    },
+  });
+  await assert.rejects(generate({}), err => err instanceof TypeError);
+  assert.deepEqual(called, ["K1"]);
+});

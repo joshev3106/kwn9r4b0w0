@@ -228,26 +228,30 @@ test("rejects raw URLs in comparator narrative fields, returns plain array from 
     assert.throws(() => validateComparisons(JSON.stringify({ comparisons: [item()], ...field }), prepared), /invalid_citations/);
   }
 
-  const longSentence = "Kalimat verifikasi fiktif yang panjang dan unik untuk uji batas dua belas ribu karakter tanpa memicu kegagalan ekspansi kutipan. ".repeat(7).trim();
+  const docSentence = i => `Kalimat verifikasi unik dokumen ${i} yang panjang ${Array.from({ length: 75 }, (_, k) => `butir_${i}_${k}`).join(" ")} selesai.`;
   const fiveSources = normalizeFactCheckResponse({ claims: [{ text: claim, claimReview: Array.from({ length: 5 }, (_, i) => ({
     url: `https://kompas.com/doc-${i}`, title: `Doc ${i}`, publisher: { name: "Kompas" },
   })) }] }, "2026-10-24T00:00:00Z");
   const fiveDocsInput = {
     claim, category: "education", sources: fiveSources,
-    documents: fiveSources.map((s, i) => ({ evidenceId: s.id, sourceUrl: s.url, text: `Dokumen unik nomor ${i}. ${longSentence}`, retrievedAt: "2026-10-24T00:00:00Z" })),
+    documents: fiveSources.map((s, i) => ({ evidenceId: s.id, sourceUrl: s.url, text: `Dokumen unik nomor ${i}. ${docSentence(i)}`, retrievedAt: "2026-10-24T00:00:00Z" })),
   };
   const rawPayload = JSON.stringify({
     verdict: "valid",
     summary: "Ringkasan.",
-    reason: "r".repeat(7800),
+    reason: "r".repeat(28500),
     limitations: [],
     comparisons: fiveSources.map(s => ({
       evidenceId: s.id, relation: "supports", coverage: "full", quoteSentenceId: 1,
       context: { actor: "matches", time: "matches", location: "matches", event: "matches" },
     })),
   });
+  const expandedBytes = Buffer.byteLength(rawPayload) + fiveSources.reduce((sum, _, i) => sum + Buffer.byteLength(docSentence(i)), 0);
   assert.ok(Buffer.byteLength(rawPayload) <= 32000);
+  assert.ok(expandedBytes > 32000);
   const res = await comparator({ generate: async () => ({ text: rawPayload }) })(fiveDocsInput);
   assert.equal(res.status, "compared");
   assert.equal(res.comparisons.length, 5);
+  assert.equal(res.comparisons[0].quote, docSentence(0));
+  assert.equal(res.reason.length, 7900);
 });
